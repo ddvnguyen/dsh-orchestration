@@ -1,0 +1,63 @@
+/**
+ * Hydra Fleet Skin — CSS patches for DSH fleet orchestration.
+ *
+ * These patches are applied after the main skin.css and can override
+ * any DSH default styles using the html[data-dsh-skin="hydra"] selector.
+ */
+
+/* ============================================================
+ * Patch 1: Hide tabs (using skin-specific selector for safety)
+ * ============================================================ */
+
+html[data-dsh-skin="hydra"] header[class*="_header"] [role="tablist"] {
+  display: none !important;
+}
+
+html[data-dsh-skin="hydra"] header[class*="_header"] [class*="_tabs"] {
+  display: none !important;
+}
+
+/* ============================================================
+ * Patch 2: Trajectory context progress bar
+ * ============================================================ */
+
+/* The context progress bar shows system/tools/messages breakdown */
+html[data-dsh-skin="hydra"] [class*="trajectory"] [class*="contextSummary"] {
+  display: flex !important;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  font-size: 11px;
+  background: var(--dsw-surface, var(--dsw-alias-bg-secondary, #1b1d21));
+  border-bottom: 1px solid var(--dsw-alias-border-secondary, #3a3f46);
+}
+
+/* ============================================================
+ * Patch 3: Tool runtime in trajectory token row
+ * ============================================================ */
+
+/* Show runtime next to token count in tool rows */
+html[data-dsh-skin="hydra"] [class*="trajectory"] [class*="toolRow"] [class*="runtime"] {
+  display: inline !important;
+  margin-left: 4px;
+  color: var(--dsw-alias-text-tertiary, #6b7280);
+  font-size: 11px;
+}
+
+/* ============================================================
+ * Patch 4: Context ring hover behavior
+ * ============================================================ */
+
+/* Ensure the context ring hover panel is accessible */
+html[data-dsh-skin="hydra"] button[aria-haspopup="dialog"]:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+/* ============================================================
+ * Patch 5: Compact composer dock
+ * ============================================================ */
+
+/* Tighter spacing in the composer area */
+html[data-dsh-skin="hydra"] [class*="composer"] [class*="dock"] {
+  padding: 2px 4px;
+}

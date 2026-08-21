@@ -2,3 +2,18 @@
 	path = external/deepseek-harness
 	url = https://github.com/ddvnguyen/deepseek-harness.git
 	branch = dsh-orchestration
+[submodule "external/dsh-agent-teams"]
+	path = external/dsh-agent-teams
+	url = https://github.com/NanmiCoder/dsh-agent-teams.git
+[submodule "external/dsh-subagent-tools"]
+	path = external/dsh-subagent-tools
+	url = https://github.com/lynx-gt/dsh-subagent-tools.git
+[submodule "external/dsh-subagent-monitor"]
+	path = external/dsh-subagent-monitor
+	url = https://github.com/Mombrane/dsh-subagent-monitor.git
+[submodule "external/dsh-plugin-heartbeat"]
+	path = external/dsh-plugin-heartbeat
+	url = https://github.com/LittleBlackTong/dsh-plugin-heartbeat.git
+[submodule "external/dsh-codex-ui"]
+	path = external/dsh-codex-ui
+	url = https://github.com/MichengAI/dsh-codex-ui.git

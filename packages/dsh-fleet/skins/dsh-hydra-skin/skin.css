@@ -1,0 +1,89 @@
+/**
+ * Hydra Fleet Skin — CSS overrides for DSH fleet orchestration.
+ *
+ * This skin provides:
+ * 1. Hides redundant Chat/Trajectory tabs (use context ring to toggle)
+ * 2. Enhances trajectory view styling
+ * 3. Compact stats line styling
+ * 4. Context ring hover panel enhancements
+ */
+
+/* ============================================================
+ * 1. Hide Chat/Trajectory tabs in header
+ *    The context ring click toggles views instead.
+ * ============================================================ */
+
+/* Hide the tab bar in the session header */
+header[class*="_header"] [role="tablist"],
+header[class*="_header"] [class*="_tabs"] {
+  display: none !important;
+}
+
+/* Also hide via the spec selector pattern */
+[class*="ConversationSession"] nav[class*="tabs"],
+[class*="header"] nav[class*="viewTabs"] {
+  display: none !important;
+}
+
+/* ============================================================
+ * 2. Trajectory view enhancements
+ * ============================================================ */
+
+/* Context progress bar in trajectory header */
+[class*="trajectory"] [class*="contextSummary"],
+[data-view="trajectory"] [class*="contextSummary"] {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: var(--dsw-surface, var(--dsw-alias-bg-secondary, #1b1d21));
+  border-bottom: 1px solid var(--dsw-alias-border-secondary, #3a3f46);
+}
+
+/* Tool row runtime display in trajectory */
+[class*="trajectory"] [class*="toolRuntime"],
+[data-view="trajectory"] [class*="toolRuntime"] {
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: var(--dsw-alias-text-tertiary, #6b7280);
+}
+
+/* ============================================================
+ * 3. Context ring hover panel enhancements
+ * ============================================================ */
+
+/* Make the breakdown panel slightly more compact */
+[class*="ContextMeter"] [class*="panel"],
+[class*="contextMeter"] [class*="panel"] {
+  min-width: 200px;
+}
+
+/* ============================================================
+ * 4. Compact stats line in composer dock
+ * ============================================================ */
+
+/* Stats row under the composer */
+[class*="composer"] [class*="statsRow"],
+[class*="composerDock"] [class*="statsRow"] {
+  font-size: 11px;
+  opacity: 0.8;
+}
+
+[class*="composer"] [class*="statsRow"]:hover,
+[class*="composerDock"] [class*="statsRow"]:hover {
+  opacity: 1;
+}
+
+/* ============================================================
+ * 5. General fleet optimizations
+ * ============================================================ */
+
+/* Tighter header padding */
+header[class*="_header"] {
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+/* Remove margin between title and content when tabs are hidden */
+header[class*="_header"] [class*="_titleRow"] {
+  margin-bottom: 0;
+}

@@ -1,0 +1,10 @@
+# Nexus UI composition patch
+# Disables DSH's built-in ContextMeter to avoid duplicates
+- id: ui-conversation
+  config:
+    showContextMeter: false
+
+# Insert nexus-ui client plugin
+- insert:
+    - id: nexus-ui
+      name: '@hydra/nexus-ui'

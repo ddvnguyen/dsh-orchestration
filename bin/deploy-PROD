@@ -10,6 +10,31 @@ HARNESS="$FLEET/external/deepseek-harness"
 SEED="$FLEET/dsh-fleet-container"
 WEB_PORT="${FLEET_PROD_WEB_PORT:-3080}"
 
+# ── Resolve LLM credentials from opencode auth store ──────────────────
+if [ -z "${OPENCODE_ZEN_KEY:-}" ] && [ -f "$HOME/.local/share/opencode/auth.json" ]; then
+  OPENCODE_ZEN_KEY="$(python3 -c "import json,os;print(json.load(open(os.path.expanduser('~/.local/share/opencode/auth.json')))['opencode']['key'])" 2>/dev/null || true)"
+  if [ -n "$OPENCODE_ZEN_KEY" ]; then
+    export OPENCODE_ZEN_KEY
+    echo "[deploy-PROD] OPENCODE_ZEN_KEY resolved from opencode auth store"
+  else
+    echo "[deploy-PROD] WARN: OPENCODE_ZEN_KEY not resolved" >&2
+  fi
+else
+  export OPENCODE_ZEN_KEY="${OPENCODE_ZEN_KEY:-}"
+fi
+
+if [ -z "${OPENCODE_GO_KEY:-}" ] && [ -f "$HOME/.local/share/opencode/auth.json" ]; then
+  OPENCODE_GO_KEY="$(python3 -c "import json,os;print(json.load(open(os.path.expanduser('~/.local/share/opencode/auth.json')))['opencode-go']['key'])" 2>/dev/null || true)"
+  if [ -n "$OPENCODE_GO_KEY" ]; then
+    export OPENCODE_GO_KEY
+    echo "[deploy-PROD] OPENCODE_GO_KEY resolved from opencode auth store"
+  else
+    echo "[deploy-PROD] WARN: OPENCODE_GO_KEY not resolved" >&2
+  fi
+else
+  export OPENCODE_GO_KEY="${OPENCODE_GO_KEY:-}"
+fi
+
 # ── Safety: verify DSH_HOME is PROD ───────────────────────────────────
 if [ "$DSH_HOME" != "$HOME/.dsh" ] && [ "$DSH_HOME" != "$HOME/dsh" ]; then
   echo "[deploy-PROD] ERROR: DSH_HOME is not PROD ($DSH_HOME). Aborting." >&2
@@ -25,11 +50,15 @@ echo ""
 echo "This will restart the PROD DSH server."
 echo "Current data in $DSH_HOME will NOT be modified."
 echo ""
-read -p "Continue? [y/N] " -n 1 -r
-echo
-if [[ ! $REPLY =~ ^[Yy]$ ]]; then
-  echo "Aborted."
-  exit 0
+if [[ "$1" == "--yes" ]] || [[ ! -t 0 ]]; then
+  echo "[deploy-PROD] Auto-confirmed (--yes or non-interactive)"
+else
+  read -p "Continue? [y/N] " -n 1 -r
+  echo
+  if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+    echo "Aborted."
+    exit 0
+  fi
 fi
 
 # ── Create directory structure (never delete existing data) ────────────
@@ -58,12 +87,16 @@ for plugin in fleet-agent fleet-teams fleet-teams-ui fleet-board fleet-bus fleet
   fi
 done
 
-# ── Bootstrap agent profiles (only if missing — never overwrite) ──────
-if [ ! -f "$DSH_HOME/fleet/agent/profiles.json" ]; then
-  echo "[deploy-PROD] Bootstrapping agent profiles..."
-  cd "$FLEET"
-  TSX="$HARNESS/node_modules/.bin/tsx"
-  DSH_HOME="$DSH_HOME" "$TSX" team/bootstrap.ts
+# ── Bootstrap agent profiles (always — presets may have changed) ──────
+echo "[deploy-PROD] Bootstrapping agent profiles..."
+cd "$FLEET"
+TSX="$HARNESS/node_modules/.bin/tsx"
+DSH_HOME="$DSH_HOME" "$TSX" team/bootstrap.ts
+
+# ── Seed settings.yaml (never overwrite existing) ────────────────────
+if [ ! -f "$DSH_HOME/settings.yaml" ] && [ -f "$SEED/settings.yaml" ]; then
+  cp "$SEED/settings.yaml" "$DSH_HOME/settings.yaml"
+  echo "[deploy-PROD] Seeded settings.yaml"
 fi
 
 # ── ESM resolution: ensure profiles/web/node_modules exists ───────────
@@ -78,20 +111,33 @@ if [ -d "$HARNESS/packages/client/ui-fleet-ui-overrides" ]; then
   echo "[deploy-PROD] Fleet bundles built."
 fi
 
-# ── Start DSH web ─────────────────────────────────────────────────────
+# ── Start DSH web (via tsx directly — avoids pnpm install/lefthook) ───
 cd "$HARNESS"
 TRUSTED_FLAGS=()
 for host in $FLEET_PROD_TRUSTED_HOSTS; do
   TRUSTED_FLAGS+=(--trusted-host "$host")
 done
 
-DSH_HOME="$DSH_HOME" pnpm --config.verify-deps-before-run=false dsh web \
+TSX="$HARNESS/node_modules/.bin/tsx"
+DSH_HOME="$DSH_HOME" "$TSX" apps/cli/src/bin.ts web \
   --patch "$SEED/fleet-web.patch.yml" \
   --host 0.0.0.0 \
   "${TRUSTED_FLAGS[@]}" \
   --port "$WEB_PORT" \
   > "$DSH_HOME/fleet/logs/dsh-web.out.log" 2>&1 &
 WEB_PID=$!
+
+# ── Start fleet-board server on :3090 ────────────────────────────────
+BOARD_PORT="${FLEET_BOARD_PORT:-3090}"
+BOARD_STORE="$DSH_HOME/fleet/fleet-bus.jsonl"
+BOARD_LOG="$DSH_HOME/fleet/logs/fleet-board.out.log"
+  "$HARNESS/node_modules/.bin/tsx" "$FLEET/plugins/fleet-board/src/bin.ts" \
+  --store "$BOARD_STORE" \
+  --port "$BOARD_PORT" \
+  > "$BOARD_LOG" 2>&1 &
+BOARD_PID=$!
+
+echo "[deploy-PROD] fleet-board started (PID $BOARD_PID) on :$BOARD_PORT"
 
 # ── Verify startup ────────────────────────────────────────────────────
 sleep 5
@@ -105,6 +151,12 @@ else
   exit 1
 fi
 
+if kill -0 $BOARD_PID 2>/dev/null; then
+  echo "[deploy-PROD] fleet-board started (PID $BOARD_PID)"
+else
+  echo "[deploy-PROD] WARN: fleet-board failed to start" >&2
+fi
+
 echo ""
 echo "Press Ctrl+C to stop"
-wait $WEB_PID
+wait $WEB_PID $BOARD_PID

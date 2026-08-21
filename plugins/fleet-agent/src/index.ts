@@ -424,10 +424,13 @@ function injectTools(agentCtx: Context, rootCtx: Context, agent: FleetAgentServi
         assertAgentCaller(exec.agent)
         const schedule = resolveSchedule(rootCtx)
         const fleetId = resolveFleetId(exec.agent.id)
+        const cadence: ScheduleCadence = typeof args.cadence === 'string'
+          ? JSON.parse(args.cadence) as ScheduleCadence
+          : args.cadence as ScheduleCadence
         const created = schedule.create({
           prompt: args.prompt,
           ...(args.name !== undefined ? { name: args.name } : {}),
-          cadence: args.cadence as ScheduleCadence,
+          cadence,
           ...(args.maxRuns !== undefined ? { maxRuns: args.maxRuns } : {}),
           ...(args.expiresIn !== undefined ? { expiresInMs: args.expiresIn } : {}),
           target: { type: 'agent', agentId: fleetId },
@@ -458,7 +461,11 @@ function injectTools(agentCtx: Context, rootCtx: Context, agent: FleetAgentServi
         const patch: { name?: string | null; prompt?: string; cadence?: ScheduleCadence } = {}
         if (args.name !== undefined) patch.name = args.name
         if (args.prompt !== undefined) patch.prompt = args.prompt
-        if (args.cadence !== undefined) patch.cadence = args.cadence as ScheduleCadence
+        if (args.cadence !== undefined) {
+          patch.cadence = typeof args.cadence === 'string'
+            ? JSON.parse(args.cadence) as ScheduleCadence
+            : args.cadence as ScheduleCadence
+        }
         const updated = schedule.update(args.id, fleetId, patch)
         return JSON.parse(JSON.stringify({ schedule: updated })) as JsonValue
       },

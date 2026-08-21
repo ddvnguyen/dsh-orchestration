@@ -7,13 +7,7 @@
 - opencode-go provider: opencode.ai/zen/go/v1 (deepseek-v4-flash, mimo-v2.5, + 6 more)
 - Compaction: thresholdRatio=0.4, retainRatio=0.20, maxTokens=30K (all fleet presets)
 
-## Ready queue
-(empty)
-
-## In-flight
-(empty — leader just started, no tasks dispatched yet)
-
-## Completed
+## Completed (prior sessions)
 - [done] Q1 config-HMR verification
 - [done] Q4 settings layout (right-side panel)
 - [done] Q3 settings surface
@@ -28,73 +22,56 @@
 - [done] §5.1 heartbeat & wake system documented
 - [done] §14 status file binding
 
-## Blocked / hold
-- [hold] fleet-intake — owner HOLD
-- [hold] nostr-bridge — deferred
-
-## Follow-ups
-- dsh-orchestration standalone dev (pnpm workspace for @deepseek-ai/* imports)
-- fleet-agent-provider Phase 2-4 (preset param, worktree lifecycle, background+wake)
-- fleet-mcp cross-process ACP wiring (blocked on upstream DSH)
-
-## In-flight
-- [running] fleet-schedule implementation — worker c9febf78 dispatched
-  - New plugin: fleet-schedule (heartbeat API)
-  - Agent tools: fleet_heartbeat_create/update/delete/list/pause/resume/run_once
-  - Settings UI panel
-  - Cron/interval-based scheduler
-
 ## Completed (this session)
-- [done] fleet-schedule plugin — API-based heartbeat management (worker c9febf78)
-  - Files: plugins/fleet-schedule/src/index.ts, src/schedule-service.ts, src/schedule-store.ts
+- [done] fleet-schedule plugin — API-based heartbeat management
+  - Files: plugins/fleet-schedule/src/index.ts + schedule-service.ts + schedule-store.ts
   - 7 agent tools: fleet_heartbeat_create/update/delete/list/pause/resume/run_once
   - Cron + interval cadence, disk persistence, 105 tests passing
   - Follow-up: add fleet-schedule to container/fleet-web.patch.yml for deployment
-
-## In-flight
-- [running] fleet-sidebar plugin — worker dd34b259 dispatched
-  - Two sidebar icons: Scheduler + Orchestration
-  - Slide-out panels for each
-  - Backend API routes for heartbeats/fleet data
-
-## Completed (this session)
-- [done] fleet-sidebar plugin — two sidebar icons + slide-out panels (worker dd34b259)
+- [done] fleet-sidebar plugin — two sidebar icons + slide-out panels
   - Files: plugins/ui-fleet-sidebar/ (13 files)
   - Scheduler icon → heartbeat list/form panel
   - Orchestration icon → agents/teams/sessions/budgets/policy tabs
   - Backend API: /api/fleet/* routes verified 28/28
   - Follow-up: register client in DSH web host plugin manifest
-
-## Pending
-- [queue] Trajectory context summary row (Option A: add slot in DSH fork)
-- [queue] Status bar override (show context size instead of input/output)
-- [queue] Hide header tabs (CSS injection)
-- [queue] Remove ContextMeter ring (slot override)
-
-## In-flight
-- [running] DSH trajectory slot — worker bbfb3906 (add trajectory.context.summary slot)
-- [running] UI overrides — worker 0580a096 (FleetStatsLine, ContextSummaryRow, CSS tab hiding)
-
-## Completed (this session)
 - [done] DSH trajectory slot — minimal change (1 new file + 14 lines in 2 files)
   - New: packages/client/ui-trajectory/src/client/trajectory-context-slot.ts
-  - Modified: TrajectoryView.tsx (+7/-2), index.ts (+7)
+  - Modified: TrajectoryView.tsx, index.ts
   - Zero upstream conflict surface
-
-## Completed (this session)
-- [done] DSH trajectory slot — fully complete (wrapper div + CSS added)
-  - trajectory-context-slot.ts: slot declaration + readTrajectoryContextSummary helper
-  - TrajectoryView.tsx: renderSlot call with wrapper div
-  - views.module.css: .contextSummary sticky styles
-  - index.ts: export + children declaration
-
-## Completed (this session)
-- [done] DSH trajectory slot — minimal change (1 new file + 14 lines in 2 files)
-- [done] UI overrides plugin — worker 0580a096 (FleetStatsLine, ContextSummaryRow, CSS hiding)
-  - Files: plugins/ui-fleet-ui-overrides/ (7 files)
-  - Slot priority: -1 (lowest wins, not last-wins)
-  - CSS selectors verified against running bundle class names
+- [done] UI overrides plugin — FleetStatsLine, ContextSummaryRow, CSS hiding
+  - Files: plugins/ui-fleet-ui-overrides/ (9 files)
+  - FleetStatsLine: context size display replacing input/output tokens
+  - FleetContextMeter: hover-open context ring with breakdown panel
+  - ContextSummaryRow: sticky trajectory header
+  - CSS: tab bar hidden, header slimmed
+  - Slot priority: -1 (lowest wins)
   - Follow-up: register in DSH web host plugin manifest
+- [done] UI overrides bug fixes — 4 tasks completed
+  - Task 1: Context icon duplication fix (removed guard, proper inject pattern)
+  - Task 2: Click-to-toggle trajectory view on context icon (FleetContextMeter now toggles view)
+  - Task 3: Added Tools runtime to status line (LLM Xs · Tools Ys format, reduced padding)
+  - Task 4: Fixed missing separator in trajectory ContextSummaryRow (index-based keys)
+  - **NOTE:** Source files are in TWO locations — edits must be copied to DSH harness:
+    - Source: `plugins/ui-fleet-ui-overrides/src/client/`
+    - Build reads from: `external/deepseek-harness/packages/client/ui-fleet-ui-overrides/src/client/`
+- [done] fleet-datasource plugin — scaffolded but has API issues
+  - Files: plugins/fleet-datasource/src/index.ts + src/client/index.ts
+  - Registered in fleet-web.patch.yml for both container variants
+  - Issue: `defineTool` output schema format incorrect, plugin fails to load
+  - Fix delegated: state/fleet-datasource-fix.md
 
-## Session Summary
-Fleet-schedule system (heartbeat API) + Fleet-sidebar (2 icons + panels) + UI overrides (stats/context/hiding) + DSH trajectory slot — all implemented and verified.
+## Completed (this session - continued)
+- [done] Compaction config updated: thresholdRatio 0.4 to 0.8, retainRatio 0.20 to 0.3, maxTokens 30K to 46K (all 4 model policies)
+
+## Blocked / hold
+- [hold] fleet-intake — owner HOLD
+- [hold] nostr-bridge — deferred
+
+## Follow-ups
+- fleet-sidebar + ui-overrides → register clients in DSH web host plugin manifest
+- fleet-agent-provider Phase 2-4 (preset param, worktree lifecycle, background+wake)
+- fleet-mcp cross-process ACP wiring (blocked on upstream DSH)
+- fleet-datasource → fix API compatibility issues (see state/fleet-datasource-fix.md)
+
+## Ready queue
+- [queue] fleet-datasource fix — delegate to fresh agent

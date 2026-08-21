@@ -1,0 +1,557 @@
+/* ===========================================================================
+ * Fleet UI overrides styles.
+ *
+ * Two layers share this file:
+ * 1. GLOBAL rules (below) — attribute selectors, shipped unchanged into the
+ *    plugin-owned <style> tag. DSH renders hashed CSS-module class names
+ *    (e.g. `o_AupW_tabs`), so the spec selectors are kept verbatim AND an
+ *    effective set targets the real DOM: the session header is
+ *    `<header class="…_header">` and its tab list is `<div role="tablist"
+ *    class="…_tabs">`.
+ * 2. SCOPED component classes (bottom) — hashed to `_<prefix>_<local>` by
+ *    the client bundler and referenced via `css.<name>` in the components.
+ * ========================================================================= */
+
+/* ---- 1. Global: hide Chat/Trajectory tabs — use context ring to toggle ---- */
+
+/* Spec selectors (kept verbatim). */
+[class*="ConversationSession"] nav[class*="tabs"],
+[class*="header"] nav[class*="viewTabs"] {
+  display: none !important;
+}
+
+/* Effective selectors: the session header renders its tab list as a
+   div[role=tablist] whose hashed class carries the `<file>_tabs` suffix. */
+header[class*="_header"] [role="tablist"],
+header[class*="_header"] [class*="_tabs"] {
+  display: none !important;
+}
+
+/* ---- 2. Global: slim the header by reducing padding ---- */
+
+/* Spec selector (kept verbatim). */
+[class*="ConversationSession"] header[class*="header"] {
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+/* Effective selector: the session header is the app's main `<header>` and
+   its hashed class carries the `<file>_header` suffix. */
+header[class*="_header"] {
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+/* With the tab bar hidden there is nothing between the title row and the
+   scrollport; keep margins tight so the slim header stays one row tall. */
+header[class*="_header"] [class*="_titleRow"] {
+  margin-bottom: 0;
+}
+
+/* ---- 2. Scoped component classes ---- */
+
+/* FleetStatsLine — ambient readout under the composer card. */
+.statsRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 18px;
+  padding: 1px 2px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-text-secondary, #8a8f98);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.statsSep {
+  color: var(--dsw-alias-border-secondary, #3a3f46);
+}
+
+/* ContextSummaryRow — sticky row pinned at the top of the Trajectory view. */
+.contextSummaryRow {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 2px 8px;
+  font-size: 11px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-text-secondary, #8a8f98);
+  background: var(--dsw-surface, var(--dsw-alias-bg-secondary, #1b1d21));
+  border-bottom: 1px solid var(--dsw-alias-border-secondary, #3a3f46);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.cellSep {
+  margin: 0 4px;
+  color: var(--dsw-alias-border-secondary, #3a3f46);
+}
+
+.cell {
+  font-variant-numeric: tabular-nums;
+}
+
+.cellLabel {
+  color: var(--dsw-alias-label-tertiary, #6b7280);
+  margin-right: 2px;
+}
+
+.cacheHit {
+  color: var(--dsw-alias-label-tertiary, #6b7280);
+  margin-left: 4px;
+  font-size: 10px;
+}
+
+/* Context meter ring in summary row */
+.contextMeterRing {
+  flex-shrink: 0;
+}
+
+.contextMeterTrack {
+  fill: none;
+  stroke: var(--dsw-alias-border-l3, #374151);
+  stroke-width: 2;
+}
+
+.contextMeterFill {
+  fill: none;
+  stroke: var(--dsw-alias-label-tertiary, #9ca3af);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+/* Context summary row with progress bar - two line layout */
+.contextSummaryRow {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+}
+
+.contextSummaryLine1 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.contextSummaryLine2 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-left: 0;
+  justify-content: flex-start;
+  width: 100%;
+}
+
+.contextSummaryLine3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 0;
+  justify-content: flex-start;
+  width: 100%;
+  font-size: 11px;
+  color: var(--dsw-alias-label-secondary, #9ca3af);
+}
+
+.contextSummaryLine3 span {
+  white-space: nowrap;
+}
+
+.contextSummaryLine2 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-left: 0;
+  justify-content: flex-start;
+}
+
+.contextPercent {
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary, #fff);
+  min-width: 80px;
+  white-space: nowrap;
+}
+
+.contextProgressBar {
+  flex: 1 1 0%;
+  display: flex;
+  height: 4px;
+  min-width: 200px;
+  background: var(--dsw-alias-border-l3, #374151);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.progressSegment {
+  height: 100%;
+  transition: width 0.3s ease;
+}
+
+.segSystem {
+  background: var(--dsw-static-neutral-bluish-400, #60a5fa);
+}
+
+.segTools {
+  background: rgb(167, 139, 250);
+}
+
+.segMessages {
+  background: var(--dsw-static-blue-450, #3b82f6);
+}
+
+.contextTokens {
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-secondary, #9ca3af);
+  margin-left: 8px;
+}
+
+.contextBreakdown {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: 8px;
+  padding-left: 8px;
+  border-left: 1px solid var(--dsw-alias-border-l3, #374151);
+}
+
+.breakdownItem {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--dsw-alias-label-secondary, #9ca3af);
+}
+
+.breakdownDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.dotSystem {
+  background: var(--dsw-static-neutral-bluish-400, #60a5fa);
+}
+
+.dotTools {
+  background: rgb(167, 139, 250);
+}
+
+.dotMessages {
+  background: var(--dsw-static-blue-450, #3b82f6);
+}
+
+/* FleetContextMeter — context-occupancy ring plus its hover-open breakdown
+   panel (menu surface: r12, inverted hairline, shadow-lv3). Copied from
+   DSH's ContextMeter.module.css; the panel opens on hover over the ring. */
+.root {
+  position: relative;
+  display: inline-flex;
+}
+
+/* Same 28px circular hit target family as the composer's attach button. */
+.trigger {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+
+.trigger:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.track {
+  fill: none;
+  stroke: var(--dsw-alias-border-l3);
+  stroke-width: 2;
+}
+
+.fill {
+  fill: none;
+  stroke: var(--dsw-alias-label-tertiary);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.panel {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: 0;
+  z-index: 100;
+  box-sizing: border-box;
+  width: 264px;
+  padding: 12px;
+  border: 1px solid var(--dsw-alias-border-inverted);
+  border-radius: 12px;
+  background: var(--dsw-specific-menu);
+  box-shadow: var(--dsw-shadow-lv3);
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-secondary);
+  cursor: default;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.figures {
+  margin-left: auto;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-primary);
+}
+
+.percent {
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+
+.headline {
+  color: var(--dsw-alias-label-tertiary);
+}
+
+/* The headline brackets the reading, so the side a locale leaves empty must
+   drop out of the flex row rather than spend a gap. */
+.headline:empty {
+  display: none;
+}
+
+.bar {
+  display: flex;
+  gap: 1px;
+  margin: 10px 0 12px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--dsw-alias-interactive-bg-hover);
+  overflow: hidden;
+}
+
+.segment {
+  flex: none;
+  min-width: 2px;
+  height: 100%;
+  border-radius: 1px;
+  background: var(--meter-tint, var(--dsw-alias-label-tertiary));
+}
+
+.swatch {
+  display: inline-block;
+  margin-right: 6px;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--meter-tint);
+  vertical-align: baseline;
+}
+
+.colorSystem {
+  --meter-tint: var(--dsw-static-neutral-bluish-400);
+}
+
+.colorTools {
+  /* The design platform ships no purple static token; violet-400 literal. */
+  --meter-tint: rgb(167, 139, 250);
+}
+
+.colorMessages {
+  --meter-tint: var(--dsw-static-blue-450);
+}
+
+.rows {
+  margin: 6px 0 0;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 0;
+}
+
+.row dt {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.row dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-primary);
+}
+
+/* ViewToggleButton — small button in header actions. */
+.viewToggleBtn {
+  padding: 2px 8px;
+  border: 1px solid var(--dsw-alias-border-secondary, #3a3f46);
+  border-radius: 4px;
+  background: var(--dsw-alias-bg-primary, #0d0e10);
+  color: var(--dsw-alias-text-secondary, #8a8f98);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s;
+}
+
+.viewToggleBtn:hover {
+  background: var(--dsw-alias-bg-hover, #1a1b1e);
+  color: var(--dsw-alias-text-primary, #fff);
+}
+
+/* ContextIconRoot — context ring in header utilities. */
+.contextIconRoot {
+  position: relative;
+  display: inline-flex;
+}
+
+.contextIconTrigger {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+
+.contextIconTrigger:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.contextIconHint {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--dsw-alias-border-secondary);
+  font-size: 10px;
+  color: var(--dsw-alias-text-secondary);
+}
+
+/* ViewToggleFab — small pill button in composer dock for view switching. */
+.viewToggleFab {
+  padding: 2px 8px;
+  border: 1px solid var(--dsw-alias-border-secondary, #3a3f46);
+  border-radius: 4px;
+  background: var(--dsw-alias-bg-primary, #0d0e10);
+  color: var(--dsw-alias-text-secondary, #8a8f98);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s;
+}
+
+.viewToggleFab:hover {
+  background: var(--dsw-alias-bg-hover, #1a1b1e);
+  color: var(--dsw-alias-text-primary, #fff);
+}
+
+/* ===========================================================================
+ * FleetPluginManager — settings.plugins.tab page
+ * =========================================================================== */
+
+.fleetManager {
+  padding: 0 4px;
+}
+
+.fleetManagerDesc {
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary, #888);
+  margin-bottom: 16px;
+  line-height: 1.5;
+}
+
+.fleetSectionHeader {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--dsw-alias-label-tertiary, #666);
+  margin: 16px 0 8px 4px;
+}
+
+.fleetPluginRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  margin-bottom: 4px;
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-secondary, #1e1e22);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.fleetPluginRow:hover {
+  background: var(--dsw-alias-bg-l2, #2a2a30);
+}
+
+.fleetPluginInfo {
+  flex: 1;
+  min-width: 0;
+}
+
+.fleetPluginName {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--dsw-alias-text-primary, #e0e0e0);
+}
+
+.fleetPluginId {
+  font-size: 11px;
+  color: var(--dsw-alias-label-secondary, #666);
+  margin-top: 2px;
+}
+
+.fleetToggle {
+  width: 36px;
+  height: 20px;
+  border-radius: 10px;
+  border: none;
+  cursor: pointer;
+  position: relative;
+  transition: background 0.2s;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.fleetToggleOn {
+  background: #4ade80;
+}
+
+.fleetToggleOff {
+  background: #555;
+}
+
+.fleetToggleKnob {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  transition: left 0.2s;
+}
+
+.fleetToggleKnobOn {
+  left: 18px;
+}

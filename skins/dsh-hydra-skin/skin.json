@@ -1,0 +1,36 @@
+{
+  "$schema": "https://schemas.linxin666.org/dsh-skin/v2.json",
+  "skinManifestVersion": 2,
+  "id": "hydra",
+  "name": "Hydra Fleet",
+  "nameEn": "Hydra Fleet",
+  "author": "dsh-orchestration",
+  "tagline": "Fleet-optimized UI with context ring toggle, trajectory enhancements, and compact stats",
+  "description": "A skin optimized for DSH fleet orchestration: hides redundant tabs, enhances trajectory view with context progress and tool runtimes, and provides context ring click-to-toggle between chat and trajectory views.",
+  "tags": [
+    "fleet",
+    "productivity",
+    "trajectory",
+    "context"
+  ],
+  "accent": "#6366f1",
+  "order": 1,
+  "version": "1.0.0",
+  "preview": {
+    "light": "preview/light.png",
+    "dark": "preview/dark.png"
+  },
+  "requires": {
+    "contracts": []
+  },
+  "contributes": {
+    "stylesheet": "skin.css",
+    "patches": "patches.css"
+  },
+  "facets": {
+    "client": {
+      "entry": "hooks.mjs",
+      "apiVersion": "x-org.linxin666.skin-center/v1alpha1"
+    }
+  }
+}

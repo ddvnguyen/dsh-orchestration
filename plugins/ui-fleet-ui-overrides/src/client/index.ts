@@ -1,52 +1,139 @@
 /**
- * ui-fleet-ui-overrides client entry: registers every UI override on the
- * dsh web slot system —
+ * ui-fleet-ui-overrides client entry
  *
- * 1. FleetStatsLine into `conversation.composer.dock` (same cell id as the
- *    shipped StatsLine, so it shadows it) — shows context size instead of
- *    the input/output token figures.
- * 2. FleetContextMeter into `conversation.input.right` (same cell id as the
- *    shipped ring, `context-meter`) — the context-occupancy ring restored
- *    with a hover-open breakdown panel (system / tools / messages) in place
- *    of the click-open one and of the empty occupant that removed the ring.
- * 3. ContextSummaryRow into `trajectory.context.summary` — sticky context
- *    header on the Trajectory view (slot declared by DSH ui-trajectory).
- * 4. Global CSS injection (side-effect import of styles.module.css) — hides
- *    the Chat/Trajectory tab bar and slims the session header.
+ * Architecture: follows the dsh-pet / dsh-task-board pattern of mounting
+ * directly to the DOM rather than using slots for main UI. DSH's slot
+ * system doesn't provide store access to child slots, so we intercept
+ * DOM events directly.
+ *
  * @module @hydra/dsh-fleet-ui-overrides/client
  */
 
 import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client'
-// Type-only: pulls ui-conversation's SlotMap merge ('conversation.composer.dock',
-// 'conversation.input.right') and its LocaleNamespaceMap merge ('conversation')
-// into this program so the register calls and the `t: TranslateNS<'conversation'>`
-// seat type-check; ui-trajectory merges the 'trajectory.context.summary' row
-// (added by the parallel DSH-fork change); ui-settings rides the settings-
-// family seam.
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-trajectory/client'
-import { FleetContextMeter } from './FleetContextMeter.tsx'
 import { FleetStatsLine } from './FleetStatsLine.tsx'
 import { ContextSummaryRow } from './ContextSummaryRow.tsx'
-// Side-effect import: the client bundler extracts module CSS and injects a
-// plugin-owned <style> tag at factory execution (removed on unload), which
-// is what ships the global tab-hiding / header-slimming rules below.
+import { FleetPluginManager } from './FleetPluginManager.tsx'
 import './styles.module.css'
 
-/** Required services: the slot registry only. */
 export const inject = ['slots']
 
+/** The trajectory view id used by DSH's view system. */
+const TRAJECTORY_VIEW_ID = 'trajectory'
+
 /**
- * Register all overrides. Shadowing cells (the StatsLine and the ContextMeter
- * ring) register at priority -1 — the slot registry renders a cell's LOWEST-
- * priority live entry, and a second registration at the same cell + same
- * priority (0) would throw. The core registers its entries during boot and
- * plugins load after, so -1 guarantees the override wins in any order; order
- * 0 is kept on the stats entry to preserve the shipped cell's display slot.
+ * Finds and clicks the tab button for the given view id.
  */
+function clickTab(viewId: string): boolean {
+  const tabs = document.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+  for (const tab of tabs) {
+    const text = tab.textContent?.toLowerCase() ?? ''
+    if (viewId === TRAJECTORY_VIEW_ID && text.includes('traj')) {
+      tab.click()
+      return true
+    }
+    if (viewId === '' && (text.includes('chat') || text === '')) {
+      tab.click()
+      return true
+    }
+  }
+  return false
+}
+
+/**
+ * Detects which view is currently active by checking the selected tab.
+ */
+function getActiveView(): string {
+  const selected = document.querySelector('[role="tab"][aria-selected="true"]')
+  const text = selected?.textContent?.toLowerCase() ?? ''
+  if (text.includes('traj')) return TRAJECTORY_VIEW_ID
+  return 'chat'
+}
+
+/**
+ * Toggles between chat and trajectory views by clicking the inactive tab.
+ */
+function toggleView(): void {
+  const activeView = getActiveView()
+  if (activeView === TRAJECTORY_VIEW_ID) {
+    clickTab('')
+  } else {
+    clickTab(TRAJECTORY_VIEW_ID)
+  }
+}
+
+/**
+ * Finds DSH's built-in context ring button in the INPUT AREA and intercepts
+ * its click to toggle views instead of opening the breakdown panel.
+ *
+ * IMPORTANT: We only intercept the context ring in the input area (near the
+ * send button), NOT the Context button in the trajectory toolbar. The
+ * trajectory toolbar's Context button controls the context detail panel.
+ *
+ * DSH's ContextMeter renders: <button class="...trigger" onClick={setOpen(!open)}>
+ * We add a capture-phase listener that prevents the default behavior
+ * and toggles the view instead.
+ *
+ * The breakdown panel is still accessible via hover (we'll show it on hover).
+ */
+function interceptContextRing(): () => void {
+  const handler = (e: MouseEvent): void => {
+    const btn = e.target as HTMLElement
+
+    // Find the closest button
+    const ringBtn = btn.closest('button')
+    if (!ringBtn) return
+
+    // Only intercept buttons with aria-haspopup="dialog" (DSH's context ring)
+    if (ringBtn.getAttribute('aria-haspopup') !== 'dialog') return
+
+    // MUST have an SVG circle (the ring indicator)
+    if (!ringBtn.querySelector('svg circle')) return
+
+    // MUST be in the INPUT AREA (not in trajectory toolbar)
+    // The input area context ring is inside the composer/input zone
+    // The trajectory toolbar Context button is inside [class*="trajectory"] or [class*="WJ9_WG"]
+    const isInTrajectoryToolbar = ringBtn.closest('[class*="WJ9_WG"]') ||
+                                   ringBtn.closest('[class*="trajectory"] [class*="toolbar"]')
+    if (isInTrajectoryToolbar) return
+
+    // Prevent DSH's default behavior (opening breakdown panel)
+    e.preventDefault()
+    e.stopPropagation()
+
+    // Toggle the view instead
+    toggleView()
+  }
+
+  // Capture phase to intercept before DSH's handler
+  document.addEventListener('click', handler, true)
+
+  return () => {
+    document.removeEventListener('click', handler, true)
+  }
+}
+
+/**
+ * Listens for the fleet:close-trajectory event and switches back to chat.
+ * The trajectory view's Back button dispatches this event.
+ */
+function listenForCloseTrajectory(): () => void {
+  const handler = (): void => {
+    // Switch back to chat view
+    clickTab('')
+  }
+
+  window.addEventListener('fleet:close-trajectory', handler)
+
+  return () => {
+    window.removeEventListener('fleet:close-trajectory', handler)
+  }
+}
+
 export function apply(ctx: ClientContext): void {
-  // Override StatsLine (same cell id 'stats'; this entry wins the cell).
+  // StatsLine — fleet context size in the composer dock
   ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
     name: 'conversation.composer.dock',
     id: 'stats',
@@ -54,24 +141,26 @@ export function apply(ctx: ClientContext): void {
     priority: -1,
   }, FleetStatsLine))
 
-  // The context-occupancy ring: replaces the empty occupant that removed the
-  // ring with the fleet hover meter. The locale seat rides the conversation
-  // namespace so the ring/panel labels localize with the rest of the
-  // composer; priority -1 keeps the fleet entry winning the cell if the core
-  // ever registers its own meter here (same shadowing rule as the stats line).
-  ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
-    name: 'conversation.input.right',
-    id: 'context-meter',
-    order: 0,
-    locale: 'conversation',
-    priority: -1,
-  }, FleetContextMeter))
-
-  // Trajectory context summary. The inject waits for the declaration, so
-  // this registers whenever the slot becomes live — safe both before the
-  // DSH-fork change lands (no-op) and after (row mounts on the trajectory).
+  // Trajectory context summary — shows context stats in the trajectory header
   ctx.slots.inject('trajectory.context.summary', () => ctx.slots.register({
     name: 'trajectory.context.summary',
     id: 'context-summary',
   }, ContextSummaryRow))
+
+  // Intercept DSH's built-in context ring clicks to toggle views.
+  // This follows the dsh-pet / dsh-task-board pattern of direct DOM
+  // interception rather than slot-based mounting.
+  ctx.effect(() => interceptContextRing(), 'fleet-ui-overrides: context ring intercept')
+
+  // Listen for close-trajectory event (Back button in trajectory view)
+  ctx.effect(() => listenForCloseTrajectory(), 'fleet-ui-overrides: close-trajectory listener')
+
+  // Fleet Plugins settings page — hot toggle switches for fleet plugins
+  // Uses settings.plugins.tab to add a tab inside the Plugins settings section
+  ctx.slots.inject('settings.plugins.tab', () => ctx.slots.register({
+    name: 'settings.plugins.tab',
+    id: 'fleet-plugins',
+    order: 100,
+    label: 'Fleet Plugins',
+  }, FleetPluginManager))
 }

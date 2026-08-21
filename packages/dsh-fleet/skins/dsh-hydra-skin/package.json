@@ -1,0 +1,30 @@
+{
+  "name": "@hydra/dsh-hydra-skin",
+  "version": "1.0.0",
+  "description": "Hydra Fleet skin for DSH — optimized UI with context ring toggle, trajectory enhancements, and compact stats",
+  "private": true,
+  "type": "module",
+  "main": "skin.json",
+  "exports": {
+    ".": "./skin.json",
+    "./skin.css": "./skin.css",
+    "./patches.css": "./patches.css",
+    "./hooks.mjs": "./hooks.mjs"
+  },
+  "files": [
+    "skin.json",
+    "skin.css",
+    "patches.css",
+    "hooks.mjs",
+    "preview/"
+  ],
+  "keywords": [
+    "dsh",
+    "skin",
+    "fleet",
+    "hydra",
+    "ui"
+  ],
+  "author": "dsh-orchestration",
+  "license": "MIT"
+}

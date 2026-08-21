@@ -5,7 +5,7 @@
  * context occupancy while keeping the count/duration strip and the cache-hit
  * share:
  *
- *   `13 turns · 68 steps | LLM 13m50s | Context: 45% (135K/300K) | Cache: 96%`
+ *   `13 turns · 68 steps | LLM 13m50s · Tools 45m12s | Context: 45% (135K/300K) | Cache: 96%`
  *
  * Data rides the same durable projections as DSH's StatsLine (whole-log
  * values survive paging and compaction):
@@ -15,7 +15,7 @@
  * @module @hydra/dsh-fleet-ui-overrides/client
  */
 
-import { Fragment, memo, useMemo } from 'react'
+import { Fragment, memo, useEffect, useState, useMemo } from 'react'
 import type {
   ConversationSnapshot,
   UseProjection,
@@ -93,6 +93,7 @@ interface WindowStats {
   turns: number
   steps: number
   llmMs: number
+  toolMs: number
 }
 
 /**
@@ -106,7 +107,12 @@ function deriveWindowStats(nodes: ConversationSnapshot['nodes']): WindowStats {
   const turns = new Set<number>()
   let steps = 0
   let llmMs = 0
+  let toolMs = 0
   for (const node of nodes) {
+    if (node.kind === 'tool-result') {
+      if (node.callTime !== null) toolMs += Math.max(0, node.time - node.callTime)
+      continue
+    }
     if (node.kind !== 'assistant') continue
     turns.add(node.turn)
     steps += 1
@@ -114,7 +120,7 @@ function deriveWindowStats(nodes: ConversationSnapshot['nodes']): WindowStats {
       llmMs += Math.max(0, node.timing.completedTime - node.timing.stepStartTime)
     }
   }
-  return { turns: turns.size, steps, llmMs }
+  return { turns: turns.size, steps, llmMs, toolMs }
 }
 
 /** Props: the framework standard kit seats this row reads (nothing more). */
@@ -129,6 +135,9 @@ export interface FleetStatsLineProps {
  * The fleet status line. Pipe-separated groups (figma stats strip); a group
  * with no data drops out whole, and the row renders nothing at all before
  * any data exists.
+ *
+ * In trajectory view: shows Token In/Out
+ * In chat view: shows Context % and Cache %
  */
 export const FleetStatsLine = memo(function FleetStatsLine(
   { useSession, useProjection }: FleetStatsLineProps,
@@ -145,25 +154,60 @@ export const FleetStatsLine = memo(function FleetStatsLine(
     [projected, settledNodes],
   )
 
+  // Detect if we're in trajectory view by checking for context summary row
+  const [isTrajectory, setIsTrajectory] = useState(false)
+
+  useEffect(() => {
+    const checkView = () => {
+      const hasTrajectory = document.querySelector('[data-trajectory-context-summary]') !== null
+      setIsTrajectory(hasTrajectory)
+    }
+    checkView()
+    // Check periodically since view changes don't trigger re-renders
+    const interval = setInterval(checkView, 500)
+    return () => clearInterval(interval)
+  }, [])
+
   const groups: string[] = []
+  // Turns · Steps
   if (stats.steps > 0) {
     groups.push(
       `${stats.turns} ${stats.turns === 1 ? 'turn' : 'turns'} · `
       + `${stats.steps} ${stats.steps === 1 ? 'step' : 'steps'}`,
     )
-    if (stats.llmMs > 0) groups.push(`LLM ${formatDuration(stats.llmMs)}`)
   }
-  const occupancy = contextOccupancy(pressure)
-  if (occupancy !== null) {
-    groups.push(
-      `Context: ${occupancy.percent}% (${formatTokens(occupancy.usedTokens)}/${formatTokens(occupancy.contextWindow)})`,
-    )
+  // LLM · Tools time
+  const durations: string[] = []
+  if (stats.llmMs > 0) durations.push(`LLM ${formatDuration(stats.llmMs)}`)
+  if (stats.toolMs > 0) durations.push(`Tools ${formatDuration(stats.toolMs)}`)
+  if (durations.length > 0) groups.push(durations.join(' · '))
+
+  if (isTrajectory) {
+    // Trajectory view: show Token In/Out
+    if (usage !== undefined
+      && (billedInputTokens(usage) > 0 || usage.outputTokens > 0)) {
+      const input = billedInputTokens(usage)
+      const output = usage.outputTokens
+      const cacheRead = usage.cacheReadTokens
+      const cacheHit = cacheHitPercent(usage)
+      const inputStr = cacheHit !== null
+        ? `Total Token In ${formatTokens(input)} (${formatTokens(cacheRead)} cache ${cacheHit}%)`
+        : `Total Token In ${formatTokens(input)}`
+      groups.push(inputStr)
+      groups.push(`Out ${formatTokens(output)}`)
+    }
+  } else {
+    // Chat view: show Context % and Cache %
+    const occupancy = contextOccupancy(pressure)
+    if (occupancy !== null) {
+      groups.push(`Context: ${occupancy.percent}% (${formatTokens(occupancy.usedTokens)}/${formatTokens(occupancy.contextWindow)})`)
+    }
+    if (usage !== undefined) {
+      const cacheHit = cacheHitPercent(usage)
+      if (cacheHit !== null) groups.push(`Cache: ${cacheHit}%`)
+    }
   }
-  if (usage !== undefined
-    && (billedInputTokens(usage) > 0 || usage.outputTokens > 0)) {
-    const cacheHit = cacheHitPercent(usage)
-    if (cacheHit !== null) groups.push(`Cache: ${cacheHit}%`)
-  }
+
   if (groups.length === 0) return null
 
   return (

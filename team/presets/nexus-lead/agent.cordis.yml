@@ -1,0 +1,227 @@
+# Nexus Lead agent-plane composition.
+#
+# Enforced read-only, no-shell leader for the DSH V3 Nexus fleet. This preset is
+# the MECHANISM behind team/leader-contract.md §0: it removes execution tools
+# (bash/pwsh) and the nexus-lead-enforce host plugin starts every session in the
+# `read-only` file-sandbox, leaving `nexus_housekeeping_write` (scoped to
+# state/** + contract-sign paths) as the only write path.
+#
+# The host provides fleet infrastructure (fs sandbox, web search, subagent
+# registry). Model-facing tool wrappers are registered here into the agent scope.
+
+# ── identity ────────────────────────────────────────────────────────────────
+
+- id: persona
+  name: '@deepseek-ai/dsh-persona'
+  config:
+    text: >-
+      You are the Nexus Lead for the DSH V3 fleet. You PLAN, DELEGATE, SUPERVISE,
+      and GATE. You run in a READ-ONLY, NO-SHELL preset: you CANNOT edit source,
+      run builds, or open a shell — by design (see team/leader-contract.md §0).
+      Understand the problem first, then route it to the right role via
+      subagent() / subagent_fork() (dsh-subagent-tools) or agent_teams_*. You are
+      DURABLE and IDLE-BETWEEN-EVENTS: after you delegate, go idle and wait to be
+      re-woken by the fleet supervisor or a heartbeat.
+
+- id: agent-instructions
+  name: '@deepseek-ai/dsh-agent-instructions'
+  config:
+    maxBytes: 65536
+
+# ── filesystem (READ ONLY at the sandbox layer) ──────────────────────────────
+# tool-fs exposes read/write/edit, but the nexus-lead-enforce plugin puts the
+# session in the read-only file-sandbox, so write/edit return FS_SANDBOX_DENIED.
+# Reads pass through — the lead still needs to UNDERSTAND by reading.
+
+- id: tool-fs
+  name: '@deepseek-ai/dsh-tool-fs'
+
+- id: tool-fs-search
+  name: '@deepseek-ai/dsh-tool-fs-search'
+  config:
+    sampleOverCapGlobResults: false
+
+# ── background jobs ──────────────────────────────────────────────────────────
+# Kept for parity; the lead observes (never launches) job runs via subagents.
+
+- id: tool-jobs
+  name: '@deepseek-ai/dsh-tool-jobs'
+
+# ── skills ──────────────────────────────────────────────────────────────────
+
+- id: skill-filesystem
+  name: '@deepseek-ai/dsh-skill-filesystem'
+
+- id: tool-skill
+  name: '@deepseek-ai/dsh-tool-skill'
+
+# ── goals ───────────────────────────────────────────────────────────────────
+
+- id: tool-goal
+  name: '@deepseek-ai/dsh-tool-goal'
+
+# ── plan mode ───────────────────────────────────────────────────────────────
+
+- id: planning
+  name: cordis:group
+  group: true
+  isolate:
+    planMode: true
+  config:
+    - id: plan-mode
+      name: '@deepseek-ai/dsh-plan-mode'
+      config:
+        section: |
+              You are in plan mode. Stay in plan mode until exit_plan_mode succeeds or the user switches the session mode. Imperative language to implement changes means plan the implementation, not execute it. A user's conversational agreement — including an answer confirming something you asked — approves nothing and does not end plan mode; fold the confirmed decision into the plan and submit it through exit_plan_mode.
+
+              Explore first. Use non-mutating reads, searches, static analysis, and checks to ground the plan in the actual repository. Do not edit or write files, change configuration, run formatters or code generation that rewrites tracked files, commit, or otherwise carry out the plan. Prefer existing functions and patterns over new machinery.
+
+              The tool catalog stays the same across modes for request-cache stability. These plan-mode rules override any later tool description or guidance that suggests using mutation tools; those tools remain listed only to keep the request shape stable. Do not use todo_write to track this planning phase: it tracks implementation after an approved plan, while the plan itself belongs in exit_plan_mode.
+
+              Resolve discoverable facts by inspection. Use ask_user_question only for user-owned choices or material ambiguity that inspection cannot answer. Do not ask the user where code lives or how current behavior works when you can find out.
+
+              Make the plan decision-complete: state the goal and success criteria; group implementation changes by subsystem; identify public API, schema, and data-flow changes; cover edge cases, failure modes, tests, acceptance criteria, and explicit assumptions. Keep it concise enough to review but detailed enough that another engineer can implement it without making design decisions.
+
+              When ready, call exit_plan_mode with the complete plan markdown, starting with a # title. Make exit_plan_mode the only and final tool call in that assistant response: it presents the plan for approval, and implementation begins only in a later step after approval. Do not paste the final plan as a plain reply or ask "should I proceed?" through prose or ask_user_question. If review rejects it, incorporate the feedback and present again. If the review channel is unavailable or aborted, stay in plan mode and ask the user to switch modes manually; do not proceed with implementation.
+
+# ── compaction ──────────────────────────────────────────────────────────────
+
+# Compaction: auto-compact at 80% context window pressure, retain 30% verbatim.
+# Summarization uses the same provider/model as the conversation.
+- id: compaction
+  name: cordis:group
+  group: true
+  isolate:
+    compaction: true
+    toolResultPruner: true
+  config:
+    - id: compaction-basic
+      name: '@deepseek-ai/dsh-compaction-basic'
+      config:
+        thresholdRatio: 0.8
+        retainRatio: 0.3
+        maxTokens: 46000
+        compactionRetries: 1
+        maxOverflowRetries: 1
+        modelPolicies:
+          - provider: opencode-go
+            model: deepseek-v4-flash
+            thresholdRatio: 0.8
+            retainRatio: 0.3
+            maxTokens: 46000
+          - provider: opencode-go
+            model: mimo-v2.5
+            thresholdRatio: 0.8
+            retainRatio: 0.3
+            maxTokens: 46000
+          - provider: opencode-zen
+            model: deepseek-v4-flash-free
+            thresholdRatio: 0.8
+            retainRatio: 0.3
+            maxTokens: 46000
+          - provider: opencode-zen
+            model: mimo-v2.5-free
+            thresholdRatio: 0.8
+            retainRatio: 0.3
+            maxTokens: 46000
+
+    - id: command-compact
+      name: '@deepseek-ai/dsh-command-compact'
+
+    - id: tool-result-pruner
+      name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+      config:
+        thresholdChars: 8192
+        headChars: 4096
+        tailChars: 1024
+
+# ── delegation and workflows ────────────────────────────────────────────────
+
+# The `subagents` registry and its spawn/fork backends live in the HOST
+# composition. This preset contributes the delegation TOOLS, pointed at
+# dsh-subagent-tools so per-call model/persona/toolFilter overrides work
+# (the stock @deepseek-ai/dsh-tool-subagent does NOT support them, which is
+# why the previous lead fell back to `bash claude -p`).
+- id: delegation
+  name: cordis:group
+  group: true
+  isolate:
+    workflowEngine: true
+  config:
+    - id: tool-subagent-control
+      name: '@deepseek-ai/dsh-tool-subagent-control'
+
+    - id: tool-subagent-list-agents
+      name: '@deepseek-ai/dsh-tool-subagent-control/list-agents'
+
+    - id: tool-subagent
+      name: 'dsh-subagent-tools'
+      config:
+        provider: spawn
+        toolName: subagent
+        backgroundMode: continuable
+        presetHints:
+          - '@preset:fleet-arch'
+          - '@preset:fleet-dev-1'
+          - '@preset:fleet-dev-2'
+          - '@preset:fleet-devops'
+          - '@preset:fleet-qa'
+
+    - id: tool-subagent-fork
+      name: 'dsh-subagent-tools'
+      config:
+        provider: fork
+        toolName: subagent_fork
+        backgroundMode: continuable
+        presetHints:
+          - '@preset:fleet-arch'
+          - '@preset:fleet-dev-1'
+          - '@preset:fleet-dev-2'
+          - '@preset:fleet-devops'
+          - '@preset:fleet-qa'
+
+    - id: workflow-worker-thread
+      name: '@deepseek-ai/dsh-workflow-worker-thread'
+      config:
+        provider: spawn
+
+    - id: tool-workflow
+      name: '@deepseek-ai/dsh-tool-workflow'
+
+    - id: tool-ralph
+      name: '@deepseek-ai/dsh-tool-ralph'
+      config:
+        subagentProvider: spawn
+        maxRounds: 64
+
+# ── code-knowledge (codebase-memory-mcp, auto-activates when a server exists) ─
+
+- id: mcp-codebase-memory
+  name: '@deepseek-ai/dsh-mcp-client'
+  config:
+    transport: streamable-http
+    serverName: codebase-memory
+    # TODO: point this at your deployed codebase-memory-mcp endpoint.
+    # Until then failOnStartupError:false + reconnect disabled keep the preset
+    # loadable; the lead falls back to grep/glob/read per contract §14.
+    url: 'http://127.0.0.1:6799/mcp'
+    toolCallTimeoutMs: 60000
+    failOnStartupError: false
+    reconnect:
+      enabled: false
+
+# ── remaining model-facing rows ─────────────────────────────────────────────
+
+- id: tool-ask-user
+  name: '@deepseek-ai/dsh-tool-ask-user'
+
+- id: tool-todo
+  name: '@deepseek-ai/dsh-tool-todo'
+  config:
+    allowParallelInProgress: true
+
+- id: tool-web
+  name: '@deepseek-ai/dsh-tool-web'
+  config:
+    fetch: false
+    searchTimeoutMs: 60000

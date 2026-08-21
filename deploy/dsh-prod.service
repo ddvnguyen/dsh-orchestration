@@ -1,0 +1,14 @@
+[Unit]
+Description=DSH Fleet PROD
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/mnt/WorkDisk/Workplace/dsh-orchestration/external/deepseek-harness
+Environment=DSH_HOME=/home/ddv/.dsh
+ExecStart=/home/ddv/.nvm/versions/node/v24.15.0/bin/pnpm --config.verify-deps-before-run=false dsh web --patch /mnt/WorkDisk/Workplace/dsh-orchestration/dsh-fleet-container/fleet-web.patch.yml --host 0.0.0.0 --trusted-host harness.ddvnguyen.com --port 3080
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

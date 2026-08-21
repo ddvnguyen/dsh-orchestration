@@ -1,23 +1,19 @@
 /**
- * ContextSummaryRow — sticky trajectory header row, registered into the
- * `trajectory.context.summary` slot (declared by DSH's ui-trajectory). The
- * TrajectoryView owner reads the durable token-usage and context-pressure
- * projections and passes them through the owner share; this row renders them
- * pinned at the top of the Trajectory view:
+ * ContextSummaryRow — sticky trajectory header row with context breakdown.
  *
- *   `Context: 135K / 300K (45%) │ Input: 2.8M (96% cache) │ Output: 21.8K`
+ * Shows:
+ * - Line 1: Context percentage + full-width colored progress bar
+ * - Line 2: Breakdown labels with colored dots
+ * - Line 3: Full status line (turns, steps, LLM time, Token In/Out)
  *
- * Consuming the owner share (not the projections directly) keeps the row a
- * pure presentation of what TrajectoryView already resolved, and keeps it
- * decoupled from the projection-wire types.
  * @module @hydra/dsh-fleet-ui-overrides/client
  */
 
-import { Fragment, memo } from 'react'
-import { formatTokens } from './FleetStatsLine.tsx'
+import { memo, useEffect, useState } from 'react'
+import { formatTokens, formatDuration } from './FleetStatsLine.tsx'
 import css from './styles.module.css'
 
-/** Whole-log billed usage share (billed input is the total across buckets). */
+/** Whole-log billed usage share. */
 export interface TrajectoryUsageShare {
   inputTokens?: number
   cacheReadTokens?: number
@@ -31,59 +27,139 @@ export interface TrajectoryPressureShare {
   contextWindow?: number
 }
 
-/** Props: the trajectory owner's summary share (framework kit not required). */
-export interface ContextSummaryRowProps {
-  /** Whole-log billed usage supplied by the TrajectoryView. */
-  usage?: TrajectoryUsageShare
-  /** Approximate context occupancy supplied by the TrajectoryView. */
-  pressure?: TrajectoryPressureShare
+/** Context breakdown share. */
+export interface TrajectoryBreakdownShare {
+  systemTokens?: number
+  toolsTokens?: number
+  messageTokens?: number
 }
 
-/** Cache-hit share of billed input, rounded to whole percent; null when input is 0/absent. */
-function cacheHitPercent(usage: TrajectoryUsageShare): number | null {
-  const input = usage.inputTokens ?? 0
-  const cacheRead = usage.cacheReadTokens ?? 0
-  return input <= 0 ? null : Math.round(cacheRead / input * 100)
+/** Session stats share. */
+export interface TrajectoryStatsShare {
+  turns?: number
+  steps?: number
+  llmMs?: number
+}
+
+/** Props: the trajectory owner's summary share. */
+export interface ContextSummaryRowProps {
+  usage?: TrajectoryUsageShare
+  pressure?: TrajectoryPressureShare
+  breakdown?: TrajectoryBreakdownShare
+  stats?: TrajectoryStatsShare
 }
 
 /**
- * Summary row for the trajectory header. Groups drop out whole when their
- * source is absent; the row hides entirely while neither usage nor pressure
- * has been reported.
+ * Context summary row with colored progress bar, breakdown, and status line.
  */
 export const ContextSummaryRow = memo(function ContextSummaryRow(
-  { usage, pressure }: ContextSummaryRowProps,
+  { usage, pressure, breakdown, stats }: ContextSummaryRowProps,
 ) {
   const used = pressure?.projectedTokens
   const windowSize = pressure?.contextWindow
-  const billedInput = usage?.inputTokens ?? 0
-  const output = usage?.outputTokens ?? 0
-  if (used === undefined && windowSize === undefined && billedInput <= 0 && output <= 0) return null
+  const systemTokens = breakdown?.systemTokens ?? 0
+  const toolsTokens = breakdown?.toolsTokens ?? 0
+  const messageTokens = breakdown?.messageTokens ?? 0
+  const turns = stats?.turns ?? 0
+  const steps = stats?.steps ?? 0
+  const llmMs = stats?.llmMs ?? 0
 
-  const cells: string[] = []
-  if (used !== undefined && windowSize !== undefined) {
-    const percent = Math.min(100, Math.round(used / windowSize * 100))
-    cells.push(
-      `Context: ${formatTokens(used)} / ${formatTokens(windowSize)} (${percent}%)`,
-    )
-  }
-  if (usage !== undefined && (billedInput > 0 || output > 0)) {
-    const cacheHit = cacheHitPercent(usage)
-    cells.push(
-      `Input: ${formatTokens(billedInput)}${cacheHit !== null ? ` (${cacheHit}% cache)` : ''}`,
-    )
-    cells.push(`Output: ${formatTokens(output)}`)
-  }
-  if (cells.length === 0) return null
+  // Get toolMs — read from bottom status line which has full sessionStats
+  const [toolMs, setToolMs] = useState(0)
+  useEffect(() => {
+    const readToolMs = () => {
+      const el = document.querySelector('[data-fleet-stats-line]')
+      if (!el) return
+      const text = el.textContent || ''
+      const match = text.match(/Tools\s+(\d+)m(\d+(?:\.\d+)?)s/)
+      if (match) {
+        setToolMs(parseInt(match[1]) * 60000 + parseFloat(match[2]) * 1000)
+        return
+      }
+      const matchSec = text.match(/Tools\s+(\d+(?:\.\d+)?)s/)
+      if (matchSec) {
+        setToolMs(parseFloat(matchSec[1]) * 1000)
+      }
+    }
+    readToolMs()
+    const interval = setInterval(readToolMs, 1000)
+    return () => clearInterval(interval)
+  }, [])
+
+  if (used === undefined && windowSize === undefined) return null
+
+  const percent = (used !== undefined && windowSize !== undefined)
+    ? Math.min(100, Math.round(used / windowSize * 100))
+    : 0
+
+  const total = systemTokens + toolsTokens + messageTokens
+
+  // Calculate segment widths - bar fills to context percent, segments fill proportionally within
+  const systemWidth = total > 0 ? (systemTokens / used) * percent : 0
+  const toolsWidth = total > 0 ? (toolsTokens / used) * percent : 0
+  const messagesWidth = total > 0 ? (messageTokens / used) * percent : 0
+
+  // Token In/Out — usage.inputTokens is already the sum (uncachedInputTokens + cacheReadTokens + cacheWriteTokens)
+  const input = usage?.inputTokens ?? 0
+  const output = usage?.outputTokens ?? 0
+  const cacheRead = usage?.cacheReadTokens ?? 0
+  const cacheHit = input > 0 && cacheRead > 0 ? Math.round(cacheRead / input * 100) : null
 
   return (
     <div className={css.contextSummaryRow} data-trajectory-context-summary>
-      {cells.map((cell, i) => (
-        <Fragment key={cell}>
-          {i > 0 && <span className={css.cellSep} aria-hidden>│</span>}
-          <span className={css.cell}>{cell}</span>
-        </Fragment>
-      ))}
+      {/* Line 1: Context percentage + progress bar */}
+      <div className={css.contextSummaryLine1}>
+        <span className={css.contextPercent}>Context {percent}%</span>
+        <div className={css.contextProgressBar}>
+          {systemWidth > 0 && (
+            <div className={`${css.progressSegment} ${css.segSystem}`} style={{ width: `${systemWidth}%` }} />
+          )}
+          {toolsWidth > 0 && (
+            <div className={`${css.progressSegment} ${css.segTools}`} style={{ width: `${toolsWidth}%` }} />
+          )}
+          {messagesWidth > 0 && (
+            <div className={`${css.progressSegment} ${css.segMessages}`} style={{ width: `${messagesWidth}%` }} />
+          )}
+        </div>
+        <span className={css.contextTokens}>{formatTokens(used)} / {formatTokens(windowSize)}</span>
+      </div>
+
+      {/* Line 2: Breakdown with colored dots */}
+      {total > 0 && (
+        <div className={css.contextSummaryLine2}>
+          {systemTokens > 0 && (
+            <span className={css.breakdownItem}>
+              <span className={`${css.breakdownDot} ${css.dotSystem}`} />
+              System prompt ~{formatTokens(systemTokens)}
+            </span>
+          )}
+          {toolsTokens > 0 && (
+            <span className={css.breakdownItem}>
+              <span className={`${css.breakdownDot} ${css.dotTools}`} />
+              Tools ~{formatTokens(toolsTokens)}
+            </span>
+          )}
+          {messageTokens > 0 && (
+            <span className={css.breakdownItem}>
+              <span className={`${css.breakdownDot} ${css.dotMessages}`} />
+              Messages ~{formatTokens(messageTokens)}
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Line 3: Full status line */}
+      <div className={css.contextSummaryLine3}>
+        {turns > 0 && (
+          <span>{turns} turns · {steps} steps</span>
+        )}
+        {llmMs > 0 && <span>LLM {formatDuration(llmMs)}</span>}
+        {toolMs > 0 && <span>Tools {formatDuration(toolMs)}</span>}
+        {input > 0 && (
+          <span>Total Token In {formatTokens(input)}{cacheHit !== null ? ` (${formatTokens(cacheRead)} cache ${cacheHit}%)` : ''}</span>
+        )}
+        {output > 0 && <span>Out {formatTokens(output)}</span>}
+      </div>
     </div>
   )
 })

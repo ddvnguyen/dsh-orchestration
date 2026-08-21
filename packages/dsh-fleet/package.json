@@ -1,0 +1,48 @@
+{
+  "name": "@hydra/dsh-fleet",
+  "version": "1.0.0",
+  "description": "Fleet orchestration plugins for DSH — agent management, teams, budget, policy, and Hydra Fleet skin",
+  "type": "module",
+  "main": "src/index.js",
+  "types": "src/index.d.ts",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dsh-orchestration/dsh-orchestration.git"
+  },
+  "keywords": [
+    "deepseek",
+    "harness",
+    "dsh",
+    "fleet",
+    "orchestration",
+    "agents",
+    "teams",
+    "hydra"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "inject": []
+    }
+  },
+  "files": [
+    "src/",
+    "plugins/",
+    "skins/",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "echo 'No build needed — plugins are loaded from source'",
+    "prepack": "node scripts/prepare.mjs"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.0.1"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "^4.0.1"
+  }
+}
