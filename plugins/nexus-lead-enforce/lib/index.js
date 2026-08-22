@@ -80,7 +80,6 @@ export function apply(ctx) {
         },
         append: {
           type: 'boolean',
-          required: false,
           description: 'If true, append to the file instead of overwriting it.',
         },
       },
