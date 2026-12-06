@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-本文记录实现必须保持的边界。稳定词汇见 [`domain-model.zh.md`](../domain-model.zh.md)；设计历史按 [`.scratch/README.md`](../../.scratch/README.md) 查阅。当前行为以源码和测试为准；Harness API 以相邻 checkout 的文档、源码和测试为准。
+本文记录实现必须保持的边界。稳定词汇见 [`domain-model.zh.md`](../domain-model.zh.md)；设计历史在本分支之外（归档的 team-room 工作记录）。当前行为以源码和测试为准；Harness API 以相邻 checkout 的文档、源码和测试为准。
 
 每条边界维护在自己的文件里：
 

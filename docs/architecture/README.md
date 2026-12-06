@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-This document records boundaries that the current implementation must preserve. Stable vocabulary is in [`domain-model.md`](../domain-model.md); design history is indexed by [`.scratch/README.md`](../../.scratch/README.md). Source and tests define current behavior; Harness APIs are defined by the adjacent checkout's docs, source, and tests.
+This document records boundaries that the current implementation must preserve. Stable vocabulary is in [`domain-model.md`](../domain-model.md); design history lives outside this branch (archived team-room work history). Source and tests define current behavior; Harness APIs are defined by the adjacent checkout's docs, source, and tests.
 
 Each boundary is maintained in its own file:
 

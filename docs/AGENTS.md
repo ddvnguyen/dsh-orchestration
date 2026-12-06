@@ -36,7 +36,7 @@ A change that invalidates a documented fact updates the owning document in the s
 | Publishing a release, release gates, or release material | [`release-runbook.md`](release-runbook.md) |
 | DSH certification, `peerDependencies`, or installation checks | [`dsh-release-compatibility.md`](dsh-release-compatibility.md) |
 | Cross-repository lookup | [`harness-navigation.md`](harness-navigation.md) |
-| User-visible behavior | [`../CHANGELOG.md`](../CHANGELOG.md) |
+| User-visible behavior | the PR body (`Unreleased behavior`) |
 
 The full index and Where to start paths are in [`README.md`](README.md).
 
@@ -51,6 +51,6 @@ The full index and Where to start paths are in [`README.md`](README.md).
 - Keep a document readable block by block: no paragraph, single list item, table cell, heading, or code line may exceed the ceiling its file records in `scripts/check-docs.mjs`. Condensing a document lowers that ceiling in the same change; raising one is a deliberate decision, not a side effect.
 - Run `npm run check:docs` after changing a document here, adding a maintained one, or editing any of the four README pairs (the repository root and one per package) or the root contributing pair; it decides the pairing, switcher, pair-outline, relative-link, heading-anchor, index, and longest-block rules above. `node scripts/check-docs.mjs --budgets` prints the per-file longest-block table instead of deciding. The shipped core skills under `packages/agent-team/core-skills/` have their own gate, `npm run check:core-skills`. Both commands are described in [`development/README.md`](development/README.md).
 - Commit doc changes as one Conventional Commits subject line (`docs: ...`) over only your own staged paths — never `git add -A` in the shared worktree — and run `git diff --check HEAD` before committing: the bare form inspects only unstaged work, so it passes silently once your paths are staged.
-- `.scratch/` is work history, not an authority; move conclusions into these documents only when durable, and never rewrite archives to match new code.
+- Work history (archived design notes outside this branch) is not an authority; move conclusions into these documents only when durable.
 
 AGENTS.md files are single-language: this file and the root `AGENTS.md` are English, while maintained docs keep their `.zh.md` pairs.

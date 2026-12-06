@@ -50,7 +50,7 @@ Editing or adding a document under `docs/`? Routing branches and the maintenance
 
 ## Where to start
 
-- **Host or domain changes:** [`architecture/README.md`](architecture/README.md) for boundaries, [`domain-model.md`](domain-model.md) for vocabulary; `packages/agent-team/src/` and its tests are the authority. Use `.scratch/README.md` to locate historical decisions when needed.
+- **Host or domain changes:** [`architecture/README.md`](architecture/README.md) for boundaries, [`domain-model.md`](domain-model.md) for vocabulary; `packages/agent-team/src/` and its tests are the authority. Historical decisions live in the archived team-room notes (outside this branch).
 - **Tools, preset, or `/team` changes:** the relevant sections of [`architecture/README.md`](architecture/README.md), then the Harness cookbook and subsystem docs.
 - **Client or UI changes:** [`frontend-design/README.md`](frontend-design/README.md) for the UI system, [`harness-navigation.md`](harness-navigation.md) for the cross-repository route.
 - **Installation, build, tests, or Remote generation:** [`development/README.md`](development/README.md), then the actual `package.json` or script implementation.
