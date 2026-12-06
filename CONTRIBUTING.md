@@ -35,7 +35,7 @@ A pull request runs two lanes, `ubuntu-latest` and `windows-latest`. Each lane e
 - **Target `master`**, and rebase your own branch when it moves. `master` history is never rewritten.
 - **One Conventional Commits subject line** per commit — `type: lowercase imperative summary` (`feat`, `fix`, `chore`, `refactor`, `test`, `perf`, `docs`) — with no body. Pull requests land as one squashed commit, so the title is what history keeps.
 - **Every change, not the headline one.** A body that covers half the diff makes the reviewer reverse-engineer the rest.
-- **A user-visible change updates [`CHANGELOG.md`](CHANGELOG.md)** under `Unreleased`.
+- **A user-visible change is described in the PR body** under `Unreleased behavior` (no CHANGELOG is kept on this branch).
 - **Maintained docs are bilingual pairs**: change `foo.zh.md` in the same change as `foo.md` — [`docs/AGENTS.md`](docs/AGENTS.md) routes an edit to the document that owns its facts.
 - **Evidence for visible changes**: screenshots at desktop and 390×844, plus keyboard/focus and dialog/menu states, per [`docs/frontend-design/README.md`](docs/frontend-design/README.md).
 - **Generated files stay generated**: never hand-edit `packages/agent-team/lib/typert.*` or the generated `tsconfig*.json` path facades — change `scripts/sync-paths.mjs` and regenerate.
