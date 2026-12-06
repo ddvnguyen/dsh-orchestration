@@ -1,10 +1,11 @@
 // Mechanical gate for the certified-version consistency rule.
 //
 // The certified DSH baseline is written in many places: the CI tag, the setup
-// script tag, the development guide, the READMEs, the architecture doc, the
-// compatibility doc, and the bug-report placeholder — each in both languages
-// where a pair exists. Humans advance those spots one by one and forget one
-// silently; this script reads them all back and refuses a split baseline.
+// script tag, the development guide, the READMEs, the architecture doc, and the
+// compatibility doc — each in both languages where a pair exists. Humans
+// advance those spots one by one and forget one silently; this script reads
+// them all back and refuses a split baseline. (The repo-own bug-report
+// template was dropped in the M-766 step-1 prune, so it is no longer read.)
 //
 // It asserts two lane-agnostic facts, never a hardcoded version, so both the
 // blocking lane and the alpha lane pass unchanged:
@@ -13,11 +14,10 @@
 // (b) that version is the lower bound of every `@deepseek-ai/dsh-*`
 //     peer range in the root manifest — the line we certify is the
 //     line users can install.
-// The bug-report placeholder also names our own plugin version, which must
-// equal the root manifest version. Both READMEs must name the released plugin
-// version in the install command (c), and both languages of the compatibility
-// doc must restate the declared peer line as the manifest declares it (d) — a
-// sentence that drifted silently until it was gated.
+// Both READMEs must name the released plugin version in the install command
+// (c), and both languages of the compatibility doc must restate the declared
+// peer line as the manifest declares it (d) — a sentence that drifted silently
+// until it was gated.
 //
 // Deliberately excluded: CHANGELOG (history), `.scratch/` (work history), the
 // history paragraphs inside the compatibility doc (only its baseline sentence
@@ -113,23 +113,9 @@ if (reference !== undefined) {
     }
   }
 }
-
-// The bug-report placeholder names both versions: the DSH line under test and
-// our own plugin version, which must equal the root manifest version.
+// The repo-own bug-report template was dropped with the legacy-orchestration
+// prune (M-766 step 1): no placeholder left to cross-check against the manifest.
 const manifest = JSON.parse(read('package.json'))
-const placeholderMatch = read('.github/ISSUE_TEMPLATE/bug_report.yml')
-  .match(/placeholder:\s*"DSH ([^·]+) · plugin ([^"]+)"/u)
-if (placeholderMatch === null) {
-  failures.push('.github/ISSUE_TEMPLATE/bug_report.yml: version placeholder not found (pattern stopped matching — update the pattern with the prose)')
-} else {
-  const [, placeholderDsh, placeholderPlugin] = placeholderMatch
-  if (normalize(placeholderDsh.trim()) !== reference) {
-    failures.push(`.github/ISSUE_TEMPLATE/bug_report.yml states DSH ${placeholderDsh.trim()} but the certified baseline is ${reference} (from .github/workflows/ci.yml)`)
-  }
-  if (placeholderPlugin.trim() !== manifest.version) {
-    failures.push(`.github/ISSUE_TEMPLATE/bug_report.yml states plugin ${placeholderPlugin.trim()} but package.json is ${manifest.version}`)
-  }
-}
 
 // (b) The certified version is the lower bound of every DSH peer range:
 // the line we certify is the line users can install. (The vendored sqlite
@@ -194,6 +180,6 @@ if (failures.length > 0) {
 console.log(
   `Version consistency check OK: ${stated.length + 1} version spots agree on ${reference}, `
     + `${peerRanges.length} DSH ranges admit from it, plugin ${manifest.version} `
-    + `(named by ${installSpots.length} install commands, restated by the bug-report placeholder); `
+    + `(named by ${installSpots.length} install commands); `
     + `the peer range is restated by ${proseRanges.length} prose spots.`,
 )
