@@ -39,6 +39,8 @@ const SIDEBAR_APPLIER = join(REPO_ROOT, 'scripts', 'codex-ui-sidebar-patch', 'ap
 const MARKET_APPLIER = join(REPO_ROOT, 'scripts', 'dsh-market-trusted-host-patch', 'apply.mjs')
 /** rc.1's bundle shape, verbatim, for the shape the lane deploy actually meets. */
 const RC1_FIXTURE = join(REPO_ROOT, 'scripts', 'codex-ui-sidebar-patch', 'fixtures', 'codex-ui-2.0.19-layout.js')
+/** 2.4.16's server gate (M-766): native admit(), no server patch left to apply. */
+const SERVER_2416_FIXTURE = join(REPO_ROOT, 'scripts', 'codex-ui-sidebar-patch', 'fixtures', 'codex-ui-2.4.16-server-gate.js')
 
 /** The surrounding context one sidebar edit needs for its `to` to parse. */
 const SIDEBAR_CONTEXT: Record<string, [open: string, close: string]> = {
@@ -175,6 +177,38 @@ describe('the codex-ui applier picks the edit set the bundle shape needs', () =>
     expect(readFileSync(join(root, 'lib', 'client.js'), 'utf8')).toBe('const unrelated = 1;\n')
     expect(libEntries(join(root, 'lib'))).toEqual(['client.js'])
   })
+
+  it('a 2.4.16 install verifies and applies with no server patch', () => {
+    // M-766: codex-ui 2.4.16 probes connection.admit() itself, so the deleted
+    // server-admit-compat has no job. The sidebar applier must not touch or
+    // require the server bundle: write a 2.4.16-shaped install and run the
+    // same deploy steps (--check, apply, --verify) against it.
+    mkdirSync(scratchCache, { recursive: true })
+    const root = mkdtempSync(join(scratchCache, 'm766-2416-server-'))
+    roots.push(root)
+    const fixture = readFileSync(RC1_FIXTURE, 'utf8')
+    const gate = readFileSync(SERVER_2416_FIXTURE, 'utf8')
+    // Precondition: this is the shape that broke the lane deploy — the old
+    // M-377 anchor is gone and the gate probes admit() natively.
+    expect(gate).toContain('typeof connection.admit === "function"')
+    write(root, 'lib/client.js', fixture)
+    write(root, 'lib/index.mjs', gate)
+
+    const check = run(SIDEBAR_APPLIER, [root, '--check'], join(root, 'lib'))
+    expect(check.status).toBe(0)
+    expect(check.output).toContain('via "sidebar-nav"')
+
+    const applied = run(SIDEBAR_APPLIER, [root], join(root, 'lib'))
+    expect(applied.status).toBe(0)
+    // The server bundle is byte-identical: no server patch exists to apply.
+    expect(readFileSync(join(root, 'lib', 'index.mjs'), 'utf8')).toBe(gate)
+    expect(libEntries(join(root, 'lib'))).toEqual(['client.js', 'client.js.orig', 'index.mjs'])
+
+    const verify = run(SIDEBAR_APPLIER, [root, '--verify'], join(root, 'lib'))
+    expect(verify.status).toBe(0)
+    expect(verify.output).toContain('carries the sidebar patch')
+  })
+
 
   it('lifts the panels the deployment policy names into the pinned zone, and only those', async () => {
     mkdirSync(scratchCache, { recursive: true })
