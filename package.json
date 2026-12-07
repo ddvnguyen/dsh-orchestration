@@ -28,15 +28,7 @@
     "test:schedule": "tsx tests/schedule-smoke.ts",
     "test:reconciler": "tsx tests/reconciler-smoke.ts"
   },
-  "dependencies": {
-    "@deepseek-ai/cordis": "workspace:*",
-    "@deepseek-ai/dsh-home-paths": "workspace:*",
-    "@deepseek-ai/dsh-persona": "workspace:*",
-    "@deepseek-ai/dsh-agent-instructions": "workspace:*",
-    "@deepseek-ai/dsh-tool-bash": "workspace:*",
-    "@deepseek-ai/dsh-tool-pwsh": "workspace:*",
-    "@deepseek-ai/dsh-tool-subagent": "workspace:*"
-  },
+  "dependencies": {},
   "devDependencies": {
     "tsx": "^4.22.0",
     "typescript": "^5.7.0",
