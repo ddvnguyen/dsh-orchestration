@@ -1,0 +1,117 @@
+name: dsh-deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      lane:
+        description: 'Lane to deploy'
+        required: true
+        type: choice
+        default: 'x'
+        options: [z, x, v]
+      upstream_tag:
+        description: 'Upstream DSH tag to build (e.g. dsh-v0.2.3-alpha.4)'
+        required: true
+        type: string
+        default: 'dsh-v0.2.3-alpha.4'
+      dry_run:
+        description: 'Rehearse only: print plan, change nothing'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dsh-deploy-${{ inputs.lane }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: dsh-deploy-${{ inputs.lane }}
+    runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 180
+    env:
+      LANE: ${{ inputs.lane }}
+      UPSTREAM_TAG: ${{ inputs.upstream_tag }}
+      DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
+      TMPDIR: /mnt/workspace/tmp/dsh-deploy-${{ github.run_id }}
+      npm_config_store_dir: /mnt/workspace/cache/pnpm-store
+      CLOUDS_ROOT: /mnt/workspace/clouds
+    steps:
+      - name: Checkout control plane (this repo)
+        uses: actions/checkout@v4
+
+      - name: Prepare workspace disk
+        run: |
+          set -euo pipefail
+          mkdir -p "$TMPDIR" /mnt/workspace/cache/pnpm-store /mnt/workspace/cache/npm
+
+      - name: Checkout upstream DSH at pinned tag
+        uses: actions/checkout@v4
+        with:
+          repository: ddvnguyen/deepseek-harness
+          ref: ${{ inputs.upstream_tag }}
+          path: deepseek-harness
+
+      - name: Apply fork patches (0001/0002)
+        working-directory: deepseek-harness
+        run: |
+          set -euo pipefail
+          if [ -f scripts/apply-fork-patches.sh ]; then
+            bash scripts/apply-fork-patches.sh
+          else
+            echo "apply-fork-patches.sh not found; failing loudly" >&2
+            exit 1
+          fi
+
+      - name: Build DSH
+        working-directory: deepseek-harness
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile --store-dir /mnt/workspace/cache/pnpm-store
+          pnpm run build
+
+      - name: Publish @ddvnguyen/dsh-sidebar to Verdaccio (semver bump)
+        run: |
+          set -euo pipefail
+          echo "Publish step: build sidebar from packages/sidebar and npm publish to http://127.0.0.1:4873 (CI token outside git)."
+          # Implemented by the sidebar package's publish script; placeholder for cutover.
+          if [ -d packages/sidebar ]; then echo "sidebar package present"; fi
+
+      - name: Reconcile profile (dry-run aware)
+        run: |
+          set -euo pipefail
+          PROFILE_DIR="$CLOUDS_ROOT/dsh-${{ inputs.lane }}/data/home/profiles/web"
+          MANIFEST="manifests/baseline-plugins.json"
+          DSH_VERSION="${{ inputs.upstream_tag }}"
+          if [ ! -d "$PROFILE_DIR" ]; then
+            echo "Profile dir $PROFILE_DIR not found; creating scratch profile under $TMPDIR for dry-run"
+            PROFILE_DIR="$TMPDIR/scratch-profile"
+            mkdir -p "$PROFILE_DIR"
+            echo '{"name":"scratch","dependencies":{},"dsh":{"profile":{"bundles":[]}}}' > "$PROFILE_DIR/package.json"
+            echo 'packages:\n  - .' > "$PROFILE_DIR/pnpm-workspace.yaml"
+          fi
+          npx --yes tsx \
+            scripts/profile-reconciler.ts \
+            --profile "$PROFILE_DIR" \
+            --version "$DSH_VERSION" \
+            --manifest "$MANIFEST" \
+            --lane "${{ inputs.lane }}" \
+            ${DRY_RUN:+--dry-run}
+
+      - name: Produce transferable tar.zst (lane v)
+        if: inputs.lane == 'v'
+        run: |
+          set -euo pipefail
+          echo "Pack release dir into tar.zst for transfer to server-01."
+          # tar --zstd -cf release.tar.zst -C "$CLOUDS_ROOT/dsh-v/releases" .
+
+      - name: Deprecation note for moct dsh-lane-deploy.yml
+        run: |
+          echo "Once cutover verified, retire ddvnguyen/moct/.github/workflows/dsh-lane-deploy.yml and deploy/dsh-customizations.json."
+
+      - name: Cleanup
+        if: always()
+        run: rm -rf "$TMPDIR"

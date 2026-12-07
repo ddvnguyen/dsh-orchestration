@@ -1,0 +1,18 @@
+# Lane z: DSH + MMX (server-00, systemd user unit, port 3180)
+lane: z
+role: "DSH + MMX integration lane"
+host: server-00
+port: 3180
+service: dsh-z
+upstreamTag: dsh-v0.2.2-rc.5
+# escalation path: forkRef: ddv-dsh@<sha> (only if fork grows beyond 0001/0002)
+featureOverlays:
+  - default-model-basalt
+  - mmx
+coreOverlay: core
+laneExtraPlugins:
+  - "@multica/dsh-plugin"
+customPlugins:
+  - "@ddvnguyen/dsh-sidebar"
+publicUrl: https://dsh-z.ddvnguyen.com
+DSH_HOME: /mnt/workspace/clouds/dsh-z/data

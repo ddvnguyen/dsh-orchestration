@@ -1,0 +1,9 @@
+# Core overlay shared by ALL lanes (fork opt-in flags).
+name: core
+web-startup:
+  fork:
+    allowWildcardHost: true
+connection:
+  trustedHosts: !!js ctx.webStartup.trustedHosts
+  fork:
+    noAuth: true
