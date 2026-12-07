@@ -4,9 +4,13 @@ import os from "node:os";
 import * as R from "../scripts/profile-reconciler";
 import * as yaml from "yaml";
 
-function tmpdir(): string { return fs.mkdtempSync(path.join(os.tmpdir().replace("/tmp", "/mnt/workspace/tmp"), "recon-")); }
-// Rule #1: never /tmp; use workspace tmp
-function wtmp(): string { return fs.mkdtempSync("/mnt/workspace/tmp/recon-"); }
+function baseTmp(): string {
+  const preferred = "/mnt/workspace/tmp";
+  try { fs.mkdirSync(preferred, { recursive: true }); return preferred; } catch { return os.tmpdir(); }
+}
+function tmpdir(): string { return fs.mkdtempSync(path.join(baseTmp(), "recon-")); }
+// Rule #1: never /tmp on this host; use workspace tmp when available, else OS tmpdir (CI).
+function wtmp(): string { return fs.mkdtempSync(path.join(baseTmp(), "recon-")); }
 
 let failures = 0;
 function check(name: string, cond: boolean, detail?: string) {
