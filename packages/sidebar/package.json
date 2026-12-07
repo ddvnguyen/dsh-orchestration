@@ -2,7 +2,7 @@
   "name": "@ddvnguyen/dsh-sidebar",
   "displayName": "DSH Sidebar",
   "description": "Organizes the Codex-style sidebar and hides the hardcoded IM Assistant entry.",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "author": "ddvnguyen",
   "keywords": ["dsh-plugin", "deepseek-harness", "codex-ui", "sidebar"],
   "type": "module",
@@ -15,7 +15,7 @@
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },
-  "files": ["lib", "cordis.patch.yml", "README.md", "LICENSE"],
+  "files": ["lib", "cordis.patch.yml", "README.md", "LICENSE", "build-info.json"],
   "license": "MIT",
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
@@ -45,6 +45,6 @@
     "url": "https://github.com/ddvnguyen/moct-dsh-team-room.git"
   },
   "publishConfig": {
-    "registry": "https://npm.pkg.github.com"
+    "registry": "http://127.0.0.1:4873/"
   }
 }
