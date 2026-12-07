@@ -1,0 +1,16 @@
+# Lane v: DSH + MCP stable (server-01 Incus container, tar.zst release)
+lane: v
+role: "Stable daily lane (DSH + MCP)"
+host: server-01
+port: 3182
+service: dsh-v
+upstreamTag: dsh-v0.2.3-alpha.4
+featureOverlays:
+  - default-model-basalt
+  - mcp-tailnet
+coreOverlay: core
+customPlugins:
+  - "@ddvnguyen/dsh-sidebar"
+publicUrl: https://dsh-v.ddvnguyen.com
+DSH_HOME: /srv/dsh-v/data
+transferableArtifact: true

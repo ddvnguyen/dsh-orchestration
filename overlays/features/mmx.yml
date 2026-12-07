@@ -1,0 +1,8 @@
+name: mmx
+# Lane z only: @multica/dsh-plugin config (secrets via env/file outside git).
+plugin: "@multica/dsh-plugin"
+config:
+  serverUrl: ""
+  workspaceSlug: ""
+  moctUrl: ""
+  secretTokenFile: ""

@@ -1,0 +1,10 @@
+name: mcp-local
+# Mount MCP servers inside preset-standard (host-scope rows do not reach isolated agent presets).
+preset: preset-standard
+mcp:
+  - name: mcp-moct
+    url: http://127.0.0.1:8210/mcp
+  - name: mcp-powercontext
+    url: http://127.0.0.1:8001/mcp/
+  - name: mcp-plannotator
+    url: http://127.0.0.1:32891/mcp
