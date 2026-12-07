@@ -93,7 +93,7 @@ jobs:
             echo '{"name":"scratch","dependencies":{},"dsh":{"profile":{"bundles":[]}}}' > "$PROFILE_DIR/package.json"
             echo 'packages:\n  - .' > "$PROFILE_DIR/pnpm-workspace.yaml"
           fi
-          /mnt/WorkDisk/Workplace/dsh-orchestration/external/deepseek-harness/node_modules/.bin/tsx \
+          npx --yes tsx \
             scripts/profile-reconciler.ts \
             --profile "$PROFILE_DIR" \
             --version "$DSH_VERSION" \
