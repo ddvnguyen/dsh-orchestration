@@ -118,9 +118,6 @@ const manifest: R.Manifest = {
   check("count 1", R.countTypertProtocol(nm) === 1);
 }
 
-if (failures > 0) { console.error(`\n${failures} failure(s)`); process.exit(1); }
-console.log("\nAll reconciler tests passed.");
-
 // Test 10: ensurePeerDeps materialises @deepseek-ai peer deps from source (M-824)
 {
   const dir = wtmp();
@@ -137,3 +134,6 @@ console.log("\nAll reconciler tests passed.");
   check("peer materialised", added.includes("@deepseek-ai/dsh-client-ui-sidebar-right"));
   check("peer dep is link", String(pkg.dependencies["@deepseek-ai/dsh-client-ui-sidebar-right"]).startsWith("link:"));
 }
+
+if (failures > 0) { console.error(`\n${failures} failure(s)`); process.exit(1); }
+console.log("\nAll reconciler tests passed.");
