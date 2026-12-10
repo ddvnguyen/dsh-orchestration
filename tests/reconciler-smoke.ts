@@ -118,5 +118,22 @@ const manifest: R.Manifest = {
   check("count 1", R.countTypertProtocol(nm) === 1);
 }
 
+// Test 10: ensurePeerDeps materialises @deepseek-ai peer deps from source (M-824)
+{
+  const dir = wtmp();
+  const srcDir = path.join(dir, "src");
+  const nmDir = path.join(dir, "node_modules");
+  const srcPkgDir = path.join(srcDir, "packages", "client", "ui-sidebar-right");
+  fs.mkdirSync(srcPkgDir, { recursive: true });
+  fs.writeFileSync(path.join(srcPkgDir, "package.json"), JSON.stringify({ name: "@deepseek-ai/dsh-client-ui-sidebar-right", version: "0.2.2-rc.5" }));
+  const pluginDir = path.join(nmDir, "@norman-else", "dsh-claude");
+  fs.mkdirSync(pluginDir, { recursive: true });
+  fs.writeFileSync(path.join(pluginDir, "package.json"), JSON.stringify({ name: "@norman-else/dsh-claude", version: "0.1.67", peerDependencies: { "@deepseek-ai/dsh-client-ui-sidebar-right": ">=0.1.7-rc.2" } }));
+  const pkg: any = { dependencies: {}, dsh: { profile: { bundles: [] } } };
+  const added = R.ensurePeerDeps(pkg, srcDir, nmDir);
+  check("peer materialised", added.includes("@deepseek-ai/dsh-client-ui-sidebar-right"));
+  check("peer dep is link", String(pkg.dependencies["@deepseek-ai/dsh-client-ui-sidebar-right"]).startsWith("link:"));
+}
+
 if (failures > 0) { console.error(`\n${failures} failure(s)`); process.exit(1); }
 console.log("\nAll reconciler tests passed.");

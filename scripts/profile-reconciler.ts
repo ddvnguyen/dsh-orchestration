@@ -17,6 +17,7 @@ export interface ReconcileOptions {
   manifest: Manifest;
   lane?: string;
   nodeModulesDir?: string;    // for single-copy check
+  sourceDir?: string;          // current release dir, for peer materialisation
   dryRun?: boolean;
   pluginVersions?: Record<string, string>; // optional per-plugin versions
   quarantineLog?: string;     // boot log text to parse for failing plugins
@@ -51,7 +52,101 @@ export function allBuiltin(m: Manifest): Set<string> {
   return new Set(m.builtInBundles);
 }
 
-export function syncOverrides(workspaceYamlPath: string, version: string, dryRun?: boolean): { before: any; after: any } {
+export function findDeepseekPackages(sourceDir: string): string[] {
+  const names = new Set<string>();
+  const walk = (dir: string, depth: number) => {
+    if (depth <= 0 || !fs.existsSync(dir)) return;
+    let entries: string[] = [];
+    try { entries = fs.readdirSync(dir); } catch { return; }
+    for (const e of entries) {
+      const full = path.join(dir, e);
+      let st: fs.Stats;
+      try { st = fs.statSync(full); } catch { continue; }
+      if (!st.isDirectory()) continue;
+      const pj = path.join(full, "package.json");
+      if (fs.existsSync(pj)) {
+        try {
+          const d = readJson(pj);
+          if (typeof d?.name === "string" && d.name.startsWith("@deepseek-ai/")) names.add(d.name);
+        } catch {}
+      }
+      walk(full, depth - 1);
+    }
+  };
+  walk(sourceDir, 4);
+  return [...names];
+}
+
+export function findPackageDir(sourceDir: string, pkgName: string): string | null {
+  if (!sourceDir || !fs.existsSync(sourceDir)) return null;
+  let found: string | null = null;
+  const walk = (dir: string, depth: number) => {
+    if (found || depth <= 0 || !fs.existsSync(dir)) return;
+    let entries: string[] = [];
+    try { entries = fs.readdirSync(dir); } catch { return; }
+    for (const e of entries) {
+      const full = path.join(dir, e);
+      let st: fs.Stats;
+      try { st = fs.statSync(full); } catch { continue; }
+      if (!st.isDirectory()) continue;
+      const pj = path.join(full, "package.json");
+      if (fs.existsSync(pj)) {
+        try {
+          const d = readJson(pj);
+          if (d?.name === pkgName) { found = full; return; }
+        } catch {}
+      }
+      walk(full, depth - 1);
+      if (found) return;
+    }
+  };
+  walk(sourceDir, 5);
+  return found;
+}
+
+export function ensurePeerDeps(pkg: any, sourceDir?: string, nodeModulesDir?: string): string[] {
+  const added: string[] = [];
+  if (!sourceDir || !nodeModulesDir || !fs.existsSync(nodeModulesDir)) return added;
+  if (!pkg.dependencies) pkg.dependencies = {};
+  const peerNames = new Set<string>();
+  const scan = (dir: string, depth: number) => {
+    if (depth <= 0 || !fs.existsSync(dir)) return;
+    let entries: string[] = [];
+    try { entries = fs.readdirSync(dir); } catch { return; }
+    for (const e of entries) {
+      const full = path.join(dir, e);
+      let st: fs.Stats;
+      try { st = fs.statSync(full); } catch { continue; }
+      if (!st.isDirectory()) continue;
+      if (e.startsWith("@")) {
+        scan(full, 1);
+        continue;
+      }
+      const pj = path.join(full, "package.json");
+      if (fs.existsSync(pj)) {
+        try {
+          const d = readJson(pj);
+          const peers = d?.peerDependencies || {};
+          for (const p of Object.keys(peers)) {
+            if (p.startsWith("@deepseek-ai/")) peerNames.add(p);
+          }
+        } catch {}
+      }
+    }
+  };
+  scan(nodeModulesDir, 2);
+
+  for (const name of peerNames) {
+    if (pkg.dependencies[name] !== undefined) continue;
+    const dir = findPackageDir(sourceDir, name);
+    if (!dir) continue;
+    pkg.dependencies[name] = "link:" + dir;
+    added.push(name);
+  }
+  return added;
+}
+
+export function syncOverrides(workspaceYamlPath: string, version: string, dryRun?: boolean, sourceDir?: string): { before: any; after: any } {
   let doc: any = {};
   if (fs.existsSync(workspaceYamlPath)) {
     const raw = fs.readFileSync(workspaceYamlPath, "utf8");
@@ -63,7 +158,13 @@ export function syncOverrides(workspaceYamlPath: string, version: string, dryRun
   // Collect @deepseek-ai/dsh-* keys from existing overrides + a core set.
   const keys = new Set<string>(Object.keys(doc.overrides).filter(k => k.startsWith("@deepseek-ai/")));
   keys.add("@deepseek-ai/dsh-typert-protocol");
-  // Also seed common dsh packages if present in any dependency file is handled by caller; here seed typert only.
+  // Seed the full @deepseek-ai override set from a source release so deploys
+  // do not drop overrides that were removed from the profile (M-824).
+  if (sourceDir) {
+    for (const name of findDeepseekPackages(sourceDir)) {
+      keys.add(name);
+    }
+  }
 
   for (const k of keys) {
     if (k.startsWith("@deepseek-ai/")) {
@@ -217,10 +318,11 @@ export function reconcile(opts: ReconcileOptions): { quarantined: string[]; prun
   snapshotMetadata(profileDir, backupDir, opts.dryRun);
 
   // sync overrides
-  syncOverrides(wsPath, opts.version, opts.dryRun);
+  syncOverrides(wsPath, opts.version, opts.dryRun, opts.sourceDir);
 
   const pkg = readJson(pkgPath);
   ensureBaselineDeps(pkg, opts.manifest, opts.lane, opts.pluginVersions);
+  ensurePeerDeps(pkg, opts.sourceDir, opts.nodeModulesDir);
   const { pruned } = reconcileBundles(pkg, opts.manifest, opts.lane);
 
   let quarantined: string[] = [];
@@ -256,15 +358,16 @@ function main() {
   const manifestPath = get("--manifest") || "manifests/baseline-plugins.json";
   const lane = get("--lane");
   const nodeModulesDir = get("--node-modules");
+  const sourceDir = get("--source");
   const dryRun = args.includes("--dry-run");
   const logFile = get("--boot-log");
   if (!profileDir) {
-    console.error("usage: profile-reconciler --profile <dir> --version <v> [--manifest <path>] [--lane <z|x|v>] [--dry-run] [--node-modules <dir>] [--boot-log <file>]");
+    console.error("usage: profile-reconciler --profile <dir> --version <v> [--manifest <path>] [--lane <z|x|v>] [--dry-run] [--node-modules <dir>] [--source <dir>] [--boot-log <file>]");
     process.exit(2);
   }
   const manifest = loadManifest(manifestPath);
   const quarantineLog = logFile && fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8") : undefined;
-  const res = reconcile({ profileDir, version, manifest, lane, nodeModulesDir, dryRun, quarantineLog });
+  const res = reconcile({ profileDir, version, manifest, lane, nodeModulesDir, sourceDir, dryRun, quarantineLog });
   console.log(JSON.stringify({ dryRun, quarantined: res.quarantined, pruned: res.pruned }, null, 2));
 }
 
