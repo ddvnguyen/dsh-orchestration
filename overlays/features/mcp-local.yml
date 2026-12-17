@@ -8,3 +8,6 @@ mcp:
     url: http://127.0.0.1:8001/mcp/
   - name: mcp-plannotator
     url: http://127.0.0.1:32891/mcp
+  # M-1006: searxng MCP runs on server-01; reachable over tailnet from local lanes too.
+  - name: mcp-searxng
+    url: http://100.108.233.103:3002/mcp

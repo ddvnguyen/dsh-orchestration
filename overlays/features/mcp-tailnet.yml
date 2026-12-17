@@ -1,9 +1,15 @@
 name: mcp-tailnet
 preset: preset-standard
 mcp:
+  # M-1006: :8210 (moct-x) is stale; live MMX/MOCT is :8310 (moct-backend-z + tailnet-expose@8310).
+  # :3702 (multica) is excluded — requires OAuth (401).
   - name: mcp-moct
-    url: http://100.127.245.31:8210/mcp
+    url: http://100.127.245.31:8310/mcp
   - name: mcp-powercontext
     url: http://100.127.245.31:8001/mcp/
   - name: mcp-plannotator
     url: http://100.127.245.31:32891/mcp
+  - name: mcp-searxng
+    url: http://100.108.233.103:3002/mcp
+  - name: mcp-gemini
+    url: http://100.127.245.31:8311/mcp
