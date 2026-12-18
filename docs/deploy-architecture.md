@@ -38,7 +38,7 @@ flowchart TB
     subgraph Lanes["Multi-Lane Fleet"]
         Z["dsh-z (server-00 :3180)\nDSH + MMX (@multica/dsh-plugin)"]
         X["dsh-x (server-00 :3181)\nDSH + MCP (Experimental)"]
-        V["dsh-v (server-01 Incus)\nDSH + MCP (Stable)"]
+        V["dsh-v (server-02)\nDSH + MCP (Stable)"]
     end
 
     WF --> TAG
@@ -66,7 +66,7 @@ flowchart TB
 | --- | --- | --- |
 | **`ddvnguyen/dsh-orchestration`** | Single source of truth for DSH customization and deployment: unified deploy workflow, lane manifests (`lanes/{z,x,v}.yml`), Core + Feature `--patch` overlays, profile reconciler, custom plugins (`@ddvnguyen/dsh-sidebar`), optional third-party patch escape hatch, and `docs/deploy-architecture.md`. | Primary control plane. All future customization PRs land here. |
 | **`ddvnguyen/deepseek-harness`** | Upstream fork mirror holding `patches/fork/*.patch`, `scripts/apply-fork-patches.sh`, and `scripts/deploy/dsh-deploy.sh` (or imported into `dsh-orchestration`). | Kept only while a DSH runtime fork is required. Uses upstream tag + minimal patch series by default; graduates to branch `ddv-dsh` only if fork edits outgrow minimal patches. |
-| **`ddvnguyen/moct`** | Legacy location of `dsh-lane-deploy.yml` and `deploy/dsh-customizations.json`. | **Retired from DSH deploy** once `dsh-orchestration` workflow cutover completes (MOCT project is cancelled). |
+| **`ddvnguyen/moct`** | Legacy location of `dsh-lane-deploy.yml` and `deploy/dsh-customizations.json`. | **Cancelled 2026-11-27** (Owner, 2026-12-02). Retained as the deploy-runner reference until the workflow fully lands in this repo (M-782); no new work here. |
 | **`ddvnguyen/moct-dsh-team-room`** | Legacy team-room plugin. | **Archived.** Never deployed to `dsh-x`, `dsh-v`, or `dsh-z`. |
 
 ---
@@ -83,7 +83,7 @@ flowchart TB
 **Build contract:**
 1. **Default mode (minimal fork):** Each lane manifest pins an upstream tag (e.g. `dsh-v0.2.3-alpha.4`). The build checks out that tag cleanly and runs `scripts/apply-fork-patches.sh` (`git am --3way`). Any conflict fails the build loudly — **never** ship uncommitted `-dirty` hotfixes directly into a release tree.
 2. **Escalation mode (`ddv-dsh` branch):** If future core modifications grow beyond a handful of small patches, create a dedicated long-lived branch `ddv-dsh` in `ddvnguyen/deepseek-harness` and point lane manifests at `ddv-dsh` commits/tags instead of applying mailbox patches at build time.
-3. **Transferable release artifact:** The build produces a self-contained release directory + compressed tarball (`tar.zst`) with a release manifest recording `{ upstreamTag, forkRef, patchSeriesSha, dshVersion, builtAt }`. Local lanes (`dsh-z`, `dsh-x`) unpack directly into `/mnt/workspace/clouds/dsh-<lane>/releases/<id>`; remote lanes (`dsh-v` on `server-01`) receive the exact same tarball via Incus/SSH and extract into `/srv/dsh-v/releases/<id>`.
+3. **Transferable release artifact:** The build produces a self-contained release directory + compressed tarball (`tar.zst`) with a release manifest recording `{ upstreamTag, forkRef, patchSeriesSha, dshVersion, builtAt }`. Local lanes (`dsh-z`, `dsh-x`) unpack directly into `/mnt/workspace/clouds/dsh-<lane>/releases/<id>`; remote lanes (`dsh-v` on `server-02`) receive the exact same tarball via SSH and extract into `/mnt/workspace/dsh-v/releases/<id>`.
 
 ---
 
@@ -99,8 +99,8 @@ Layer 2 strictly separates **deploy-owned configuration** from **Owner/UI-owned 
 2. **Feature & Lane Overlays (`overlays/features/*.yml`, `overlays/lane-<z|x|v>.yml`) — layered per lane:**
    - Passed via additional `--patch` flags in the lane unit (cleanly composable as new feature patches are added later):
      - `overlays/features/default-model-basalt.yml`: default provider `basalt`, model `qwen4-35b-a3b`.
-     - `overlays/features/mcp-local.yml` (lane `x`): mounts `mcp-moct` (`http://127.0.0.1:8210/mcp`), `mcp-powercontext` (`http://127.0.0.1:8001/mcp/`), and `mcp-plannotator` (`http://127.0.0.1:32891/mcp`) **inside `preset-standard`** (host-scope MCP rows do not reach isolated agent presets).
-     - `overlays/features/mcp-tailnet.yml` (lane `v` on `server-01`): same MCP servers pointed at `server-00` tailnet address (`100.127.245.31:<port>`).
+     - `overlays/features/mcp-local.yml` (lane `x`): mounts `mcp-moct` (`http://100.127.245.31:8310/mcp`), `mcp-powercontext` (`http://127.0.0.1:8001/mcp/`), `mcp-plannotator` (`http://127.0.0.1:32891/mcp`), `mcp-searxng` (`http://100.108.233.103:3002/mcp`), and `mcp-gemini` (`http://100.127.245.31:8311/mcp`) **inside `preset-standard`** (host-scope MCP rows do not reach isolated agent presets).
+     - `overlays/features/mcp-tailnet.yml` (lane `v` on `server-02`): same MCP servers pointed at `server-00` tailnet address (`100.127.245.31:<port>`).
      - `overlays/features/mmx.yml` (lane `z` only): configures `@multica/dsh-plugin` (`serverUrl`, `workspaceSlug`, `moctUrl`, secret token via env/file outside git).
 3. **Owner UI Config (`data/home/profiles/web/cordis.patch.yml`) — 100% Owner/UI-owned:**
    - Deploys **never** overwrite `cordis.patch.yml`, so turning plugins on/off or changing UI settings in DSH survives every deploy.
@@ -123,11 +123,11 @@ Local `file:/.../artifacts/*.tgz` dependencies cannot be updated through the DSH
    - **Future additions** (e.g., `dsh-kb`): opt-in by adding an entry to the custom-plugins manifest in `dsh-orchestration`.
 2. **Local Registry (Verdaccio on `server-00`):**
    - Runs as a supervised service (podman container or user systemd unit) on `server-00`, storing registry data on `/mnt/workspace/clouds/verdaccio` (never `/tmp` or root disk).
-   - Listens on loopback + tailnet (`127.0.0.1:4873` and `100.127.245.31:4873`) so `dsh-z`, `dsh-x`, and remote `dsh-v` (`server-01`) can all pull and check for updates.
+   - Listens on loopback + tailnet (`127.0.0.1:4873` and `100.127.245.31:4873`) so `dsh-z`, `dsh-x`, and remote `dsh-v` (`server-02`) can all pull and check for updates.
    - Each lane profile's `.npmrc` scopes `@ddvnguyen` exclusively to Verdaccio while keeping public npm for everything else:
      ```ini
      @ddvnguyen:registry=http://127.0.0.1:4873/
-     # (on server-01 / dsh-v: http://100.127.245.31:4873/)
+     # (on server-02 / dsh-v: http://100.127.245.31:4873/)
      ```
 3. **Semver publishing:**
    - CI builds `@ddvnguyen/dsh-sidebar` against the target DSH types, stamps `build-info.json` (`commitSha`), bumps a monotonic semver (`0.1.<build-number>`), and publishes to Verdaccio.
@@ -183,7 +183,7 @@ Key invariants:
 | Dimension | `dsh-z` | `dsh-x` | `dsh-v` |
 | --- | --- | --- | --- |
 | **Role** | DSH + MMX integration lane | **Experimental** daily/testing lane (DSH + MCP) | **Stable** daily lane (DSH + MCP) |
-| **Host & Runtime** | `server-00` systemd user unit (`:3180`) | `server-00` systemd user unit (`:3181`) | `server-01` Incus unprivileged container (`/srv/dsh-v`) |
+| **Host & Runtime** | `server-00` systemd user unit (`:3180`) | `server-00` systemd user unit (`:3181`) | `server-02` Android ARM64 device (`/mnt/workspace/dsh-v`) |
 | **Public URL** | `https://dsh-z.ddvnguyen.com` | `https://dsh-x.ddvnguyen.com` | `https://dsh-v.ddvnguyen.com` |
 | **DSH Update Cadence** | Tracks compatible upstream release / rc | First to receive new upstream alpha/rc tags | Promoted from `dsh-x` once verified; still updated frequently |
 | **Core Overlay** | `overlays/core.yml` | `overlays/core.yml` | `overlays/core.yml` |
@@ -217,5 +217,5 @@ Key invariants:
   - Requires running and securing Verdaccio on `server-00` (tailnet-only bind for remote access; publish token restricted to CI).
   - Auto-quarantine depends on reliably parsing DSH rehearsal boot logs for failing third-party plugin IDs; must be validated against both `0.2.2-rc.5` and `0.2.3-alpha.4` log formats during implementation.
   - Some of the 19 baseline third-party plugins may not yet support `0.2.3-alpha.4` (`engines.dsh` or Cordis inject changes) — auto-quarantine + explicit deploy reporting will surface which ones need upstream updates or compatibility exemptions during M-778.
-  - `dsh-v` deployment remains gated on `server-01` Incus trust certificate / Tailscale SSH access (tracked under M-773).
+  - `dsh-v` deployed to `server-02` (M-1006); no systemd, manual process management via `start-dsh-v.sh`/`stop-dsh-v.sh`.
 

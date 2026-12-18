@@ -3,11 +3,13 @@ name: mcp-local
 preset: preset-standard
 mcp:
   - name: mcp-moct
-    url: http://127.0.0.1:8210/mcp
+    url: http://100.127.245.31:8310/mcp
   - name: mcp-powercontext
     url: http://127.0.0.1:8001/mcp/
   - name: mcp-plannotator
     url: http://127.0.0.1:32891/mcp
-  # M-1006: searxng MCP runs on server-01; reachable over tailnet from local lanes too.
+  # M-1006: MCP endpoints are reachable over tailnet from local lanes.
   - name: mcp-searxng
     url: http://100.108.233.103:3002/mcp
+  - name: mcp-gemini
+    url: http://100.127.245.31:8311/mcp
