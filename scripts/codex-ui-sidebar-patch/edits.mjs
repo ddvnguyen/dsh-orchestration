@@ -415,12 +415,41 @@ ${SIDEBAR_NAV_HELPERS}\t\tconst isStringArray$1 = (value) => Array.isArray(value
   },
 ]
 
+
+/**
+ * The edit list for the 2.4.23 memo shape (codex-ui >= 2.4.23). Same contract
+ * as `sidebar-nav`, with two differences: the layout is derived in one
+ * `useMemo` instead of persisted through a `setLayout` effect, so the state
+ * edit anchors on that `useMemo` line and routes `normalizeTopPanels` through
+ * it; the old effect anchors no longer exist upstream.
+ */
+const SIDEBAR_NAV_MEMO_EDITS = [
+  {
+    id: 'sidebar-nav-top-panels-helpers',
+    from: `\t\tconst SIDEBAR_LAYOUT_KEY = "michengai.codex-ui.sidebar-layout.v1";
+\t\tconst isStringArray$1 = (value) => Array.isArray(value) && value.every((item) => typeof item === "string");
+`,
+    to: `\t\tconst SIDEBAR_LAYOUT_KEY = "michengai.codex-ui.sidebar-layout.v1";
+${SIDEBAR_NAV_HELPERS}\t\tconst isStringArray$1 = (value) => Array.isArray(value) && value.every((item) => typeof item === "string");
+`,
+  },
+  {
+    id: 'sidebar-nav-memo-layout',
+    from: `\t\t\tconst layout = (0, react.useMemo)(() => normalizeLayout(savedLayout, availableIds), [savedLayout, availableIds]);
+`,
+    to: `\t\t\tconst topPanelIds = (0, react.useSyncExternalStore)(subscribeTopPanels, readTopPanelIds, readTopPanelIds);
+\t\t\tconst layout = (0, react.useMemo)(() => normalizeTopPanels(savedLayout, availableIds, topPanelIds), [savedLayout, availableIds, topPanelIds]);
+`,
+  },
+]
+
 /**
  * The edit sets, oldest bundle shape first. A patch run picks the one set whose
  * every anchor is present exactly once.
  */
 export const EDIT_SETS = [
   { id: 'tab-strip', shape: 'codex-ui <= 1.1.x', edits: TAB_STRIP_EDITS },
+  { id: 'sidebar-nav-memo', shape: 'codex-ui >= 2.4.23', edits: SIDEBAR_NAV_MEMO_EDITS },
   { id: 'sidebar-nav', shape: 'codex-ui >= 2.0', edits: SIDEBAR_NAV_EDITS },
 ]
 
