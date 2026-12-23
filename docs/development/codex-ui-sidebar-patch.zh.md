@@ -22,12 +22,13 @@
 
 补丁通过带锚点的编辑（`scripts/codex-ui-sidebar-patch/edits.mjs`）应用，而不是基于行号的 diff。锚点未变的 codex-ui 版本无需新补丁；锚点被移动的版本会让应用器报出失配的编辑 id，并且不改动已安装的包。
 
-## 两种 bundle 形态
+## bundle 形态
 
-rc.1 重写了侧栏，因此编辑列表按形态各带一份编辑集（`EDIT_SETS`）：
+侧栏被重写过两次，因此编辑列表按形态各带一份编辑集（`EDIT_SETS`）：
 
 - `tab-strip`（codex-ui <= 1.1.x）：上文说的页签条与 Extensions 分组，两个接缝都加在这里。
 - `sidebar-nav`（codex-ui >= 2.0）：页签条已经不存在，侧栏变成 `sidebar.panellist` 列表，分「常驻」与折叠的「更多」两区。已无页签条可锚定，Teams 页签退回它的面板入口——插件自己会探测页签条。策略接缝仍在：通过 `__dshTopPanels` 发布的 id 默认落在常驻区最上方，即「紧挨 New task」现在所在的位置。什么都不发布时，布局保持上游原样。
+- `sidebar-nav-memo`（codex-ui >= 2.4.23）：上游改为由 `savedLayout` 通过单个 `useMemo` 推导布局，不再通过 `setLayout` effect 持久化，旧的 effect 锚点因此消失。这一份沿用同一套 helper，并把 `normalizeTopPanels` 接入该 memo；策略接缝及其余行为不变。
 
 `apply.mjs` 应用锚点全部匹配的那一份，并报告是哪一份。任何一份都不匹配时，它报出最接近的一份与失配的锚点，且不改动已安装的包。
 

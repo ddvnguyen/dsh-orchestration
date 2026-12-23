@@ -34,6 +34,15 @@
  *   `__dshTopPanels` starts in the pinned zone, at the top of the list, which
  *   is where "next to New task" moved to.
  *
+ * `sidebar-nav` covers 2.0-2.4.22, where the component persists the layout
+ * through a `layoutRef` + `setLayout((prev) => ...)` effect. 2.4.23 replaced
+ * that with a single `layout = useMemo(...)` derived straight from
+ * `savedLayout`, so the effect anchors are gone and `sidebar-nav-memo`
+ * (codex-ui >= 2.4.23) anchors on the `useMemo` line instead: it subscribes
+ * `topPanelIds` and routes the same `normalizeTopPanels` through that memo.
+ * Both sets share the helper seam and the same contract; the memo set is
+ * listed before `sidebar-nav` because its anchors are stricter.
+ *
  * The patch owns the mechanism only. The policy - which panels sit at the top
  * level - belongs to `@ddvnguyen/dsh-sidebar`, which publishes the ids
  * through `globalThis.__dshTopPanels`. With nothing published each set is
@@ -416,11 +425,39 @@ ${SIDEBAR_NAV_HELPERS}\t\tconst isStringArray$1 = (value) => Array.isArray(value
 ]
 
 /**
+ * The edit list for the 2.4.23 memo shape (codex-ui >= 2.4.23). Same contract
+ * as `sidebar-nav`, with two differences: the layout is derived in one
+ * `useMemo` instead of persisted through a `setLayout` effect, so the state
+ * edit anchors on that `useMemo` line and routes `normalizeTopPanels` through
+ * it; the old effect anchors no longer exist upstream.
+ */
+const SIDEBAR_NAV_MEMO_EDITS = [
+  {
+    id: 'sidebar-nav-top-panels-helpers',
+    from: `\t\tconst SIDEBAR_LAYOUT_KEY = "michengai.codex-ui.sidebar-layout.v1";
+\t\tconst isStringArray$1 = (value) => Array.isArray(value) && value.every((item) => typeof item === "string");
+`,
+    to: `\t\tconst SIDEBAR_LAYOUT_KEY = "michengai.codex-ui.sidebar-layout.v1";
+${SIDEBAR_NAV_HELPERS}\t\tconst isStringArray$1 = (value) => Array.isArray(value) && value.every((item) => typeof item === "string");
+`,
+  },
+  {
+    id: 'sidebar-nav-memo-layout',
+    from: `\t\t\tconst layout = (0, react.useMemo)(() => normalizeLayout(savedLayout, availableIds), [savedLayout, availableIds]);
+`,
+    to: `\t\t\tconst topPanelIds = (0, react.useSyncExternalStore)(subscribeTopPanels, readTopPanelIds, readTopPanelIds);
+\t\t\tconst layout = (0, react.useMemo)(() => normalizeTopPanels(savedLayout, availableIds, topPanelIds), [savedLayout, availableIds, topPanelIds]);
+`,
+  },
+]
+
+/**
  * The edit sets, oldest bundle shape first. A patch run picks the one set whose
  * every anchor is present exactly once.
  */
 export const EDIT_SETS = [
   { id: 'tab-strip', shape: 'codex-ui <= 1.1.x', edits: TAB_STRIP_EDITS },
+  { id: 'sidebar-nav-memo', shape: 'codex-ui >= 2.4.23', edits: SIDEBAR_NAV_MEMO_EDITS },
   { id: 'sidebar-nav', shape: 'codex-ui >= 2.0', edits: SIDEBAR_NAV_EDITS },
 ]
 
