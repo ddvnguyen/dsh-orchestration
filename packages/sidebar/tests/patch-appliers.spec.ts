@@ -39,6 +39,8 @@ const SIDEBAR_APPLIER = join(REPO_ROOT, 'scripts', 'codex-ui-sidebar-patch', 'ap
 const MARKET_APPLIER = join(REPO_ROOT, 'scripts', 'dsh-market-trusted-host-patch', 'apply.mjs')
 /** rc.1's bundle shape, verbatim, for the shape the lane deploy actually meets. */
 const RC1_FIXTURE = join(REPO_ROOT, 'scripts', 'codex-ui-sidebar-patch', 'fixtures', 'codex-ui-2.0.19-layout.js')
+/** 2.4.23's bundle shape, verbatim, for the current upstream memo layout. */
+const MEMO_FIXTURE = join(REPO_ROOT, 'scripts', 'codex-ui-sidebar-patch', 'fixtures', 'codex-ui-2.4.23-layout.js')
 /** 2.4.16's server gate (M-766): native admit(), no server patch left to apply. */
 const SERVER_2416_FIXTURE = join(REPO_ROOT, 'scripts', 'codex-ui-sidebar-patch', 'fixtures', 'codex-ui-2.4.16-server-gate.js')
 
@@ -86,6 +88,8 @@ const SIDEBAR_CONTEXT: Record<string, [open: string, close: string]> = {
   // The anchor is the tail of that effect: it closes the `setLayout` callback
   // and the effect call, so the fixture only has to open both frames.
   'sidebar-nav-top-panels-deps': ['function __FIXTURE__() {\nuseEffect(() => {\nsetLayout((prev) => {\n', '\n}\n'],
+  // The memo layout line is a statement inside the SidebarNav function body.
+  'sidebar-nav-memo-layout': ['function __FIXTURE__() {\n', '\n}\n'],
 }
 
 /**
@@ -171,10 +175,59 @@ describe('the codex-ui applier picks the edit set the bundle shape needs', () =>
     expect(check.output).toContain('no edit set matches this bundle')
     // The closest set is the one that has an anchor in this bundle at all;
     // naming it is what turns a lane failure into a one-line fix.
-    expect(check.output).toContain('Closest is "sidebar-nav"')
+    expect(check.output).toContain('Closest is "sidebar-nav-memo"')
     expect(check.output).toContain('anchor for edit "sidebar-nav-top-panels-helpers" is missing')
     // Nothing was written: an unmatched bundle is left exactly as it was.
     expect(readFileSync(join(root, 'lib', 'client.js'), 'utf8')).toBe('const unrelated = 1;\n')
+    expect(libEntries(join(root, 'lib'))).toEqual(['client.js'])
+  })
+
+  it('applies the 2.4.23 memo set to the memo bundle shape', () => {
+    mkdirSync(scratchCache, { recursive: true })
+    const root = mkdtempSync(join(scratchCache, 'm1131-memo-fixture-'))
+    roots.push(root)
+    const source = readFileSync(MEMO_FIXTURE, 'utf8')
+    const lib = join(root, 'lib')
+    write(root, 'lib/client.js', source)
+
+    const check = run(SIDEBAR_APPLIER, [root, '--check'], lib)
+    expect(check.status).toBe(0)
+    expect(check.output).toContain('via "sidebar-nav-memo" (2 edits)')
+
+    const applied = run(SIDEBAR_APPLIER, [root], lib)
+    expect(applied.status).toBe(0)
+    const patched = readFileSync(join(lib, 'client.js'), 'utf8')
+    expect(patched).toContain('function normalizeTopPanels(saved, availableIds, topPanelIds) {')
+    expect(patched).toContain('const topPanelIds = (0, react.useSyncExternalStore)(subscribeTopPanels, readTopPanelIds, readTopPanelIds);')
+    expect(patched).toContain('const layout = (0, react.useMemo)(() => normalizeTopPanels(savedLayout, availableIds, topPanelIds), [savedLayout, availableIds, topPanelIds]);')
+    expect(patched).not.toContain('() => normalizeLayout(savedLayout, availableIds)')
+
+    const verify = run(SIDEBAR_APPLIER, [root, '--verify'], lib)
+    expect(verify.status).toBe(0)
+    expect(verify.output).toContain('carries the sidebar patch')
+  })
+
+  it('fails loudly when the 2.4.23 memo anchor moves', () => {
+    mkdirSync(scratchCache, { recursive: true })
+    const root = mkdtempSync(join(scratchCache, 'm1131-memo-moved-'))
+    roots.push(root)
+    const source = readFileSync(MEMO_FIXTURE, 'utf8')
+    // A future upstream release renames the memo input: the memo anchor is
+    // gone while the shared helpers anchor still matches.
+    const moved = source.replace(
+      'const layout = (0, react.useMemo)(() => normalizeLayout(savedLayout, availableIds), [savedLayout, availableIds]);',
+      'const layout = (0, react.useMemo)(() => normalizeLayout(initialLayout, availableIds), [initialLayout, availableIds]);',
+    )
+    expect(moved).not.toBe(source)
+    write(root, 'lib/client.js', moved)
+
+    const check = run(SIDEBAR_APPLIER, [root, '--check'], join(root, 'lib'))
+    expect(check.status).toBe(3)
+    expect(check.output).toContain('no edit set matches this bundle')
+    expect(check.output).toContain('Closest is "sidebar-nav-memo"')
+    expect(check.output).toContain('anchor for edit "sidebar-nav-memo-layout" is missing')
+    // Nothing was written: an unmatched bundle is left exactly as it was.
+    expect(readFileSync(join(root, 'lib', 'client.js'), 'utf8')).toBe(moved)
     expect(libEntries(join(root, 'lib'))).toEqual(['client.js'])
   })
 

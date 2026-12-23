@@ -22,12 +22,13 @@ The patch also strips the icons from the strip's own tab titles, so the strip re
 
 The patch is applied by anchored edits (`scripts/codex-ui-sidebar-patch/edits.mjs`), not by a line-based diff. A codex-ui release that keeps the anchors needs no new patch; a release that moves one fails the applier with the id of the edit that no longer matches, and the installed bundle is left untouched.
 
-## Two bundle shapes
+## Bundle shapes
 
-rc.1 rewrote the sidebar, so the file carries one edit set per shape (`EDIT_SETS`):
+The sidebar was rewritten twice, so the file carries one edit set per shape (`EDIT_SETS`):
 
 - `tab-strip` (codex-ui <= 1.1.x): the strip and the Extensions group above; both seams are added here.
 - `sidebar-nav` (codex-ui >= 2.0): the strip is gone. The sidebar is now a `sidebar.panellist` list split into a pinned zone and a collapsed "More" zone. Nothing is left to anchor the tab seam to, so the Team tab stands down to its panel entry — the plugin detects the strip. The policy seam survives: an id published through `__dshTopPanels` starts at the top of the pinned zone, where "next to New task" moved to. With nothing published, the layout stays upstream's own.
+- `sidebar-nav-memo` (codex-ui >= 2.4.23): upstream derives the layout in one `useMemo` from `savedLayout` instead of persisting it through a `setLayout` effect, so the effect anchors are gone. This set reuses the same helpers and routes `normalizeTopPanels` through that memo; the policy seam and the rest of the behavior are unchanged.
 
 `apply.mjs` applies the set whose anchors all match and names it. A bundle no set matches fails with the closest set and the anchor that did not match; the installed bundle is left untouched.
 
