@@ -8,7 +8,7 @@ on:
         required: true
         type: choice
         default: 'x'
-        options: [z, x, v]
+        options: [z, x]
       upstream_tag:
         description: 'Upstream DSH tag to build (e.g. dsh-v0.2.3-alpha.4)'
         required: true
@@ -40,6 +40,12 @@ jobs:
       npm_config_store_dir: /mnt/workspace/cache/pnpm-store
       CLOUDS_ROOT: /mnt/workspace/clouds
     steps:
+      - name: Refuse a real deploy (lanes moved off this runner, M-1220)
+        if: ${{ !inputs.dry_run }}
+        run: |
+          echo "dsh-z runs on server-01 and dsh-x on server-02 (M-1220); this workflow only reaches server-00." >&2
+          exit 1
+
       - name: Checkout control plane (this repo)
         uses: actions/checkout@v4
 
@@ -100,13 +106,6 @@ jobs:
             --manifest "$MANIFEST" \
             --lane "${{ inputs.lane }}" \
             ${DRY_RUN:+--dry-run}
-
-      - name: Produce transferable tar.zst (lane v)
-        if: inputs.lane == 'v'
-        run: |
-          set -euo pipefail
-          echo "Pack release dir into tar.zst for transfer to server-01."
-          # tar --zstd -cf release.tar.zst -C "$CLOUDS_ROOT/dsh-v/releases" .
 
       - name: Deprecation note for moct dsh-lane-deploy.yml
         run: |

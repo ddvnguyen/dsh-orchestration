@@ -1,10 +1,10 @@
-# Lane z: DSH + MMX (server-00, systemd user unit, port 3180)
+# Lane z: DSH + MMX (server-01, Incus container dsh-z, user units dsh-z + dsh-z-edge, port 3180)
 lane: z
 role: "DSH + MMX integration lane"
-host: server-00
+host: server-01
 port: 3180
 service: dsh-z
-upstreamTag: dsh-v0.2.2-rc.5
+upstreamTag: dsh-v0.3.0-rc.5
 # escalation path: forkRef: ddv-dsh@<sha> (only if fork grows beyond 0001/0002)
 featureOverlays:
   - default-model-basalt
