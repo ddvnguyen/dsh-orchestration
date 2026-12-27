@@ -1,15 +1,15 @@
-# Lane x: DSH + MCP experimental (server-00, systemd user unit, port 3181)
+# Lane x: DSH + MCP experimental (server-02, Void Linux aarch64, /mnt/workspace/dsh-x, port 3181)
 lane: x
 role: "Experimental daily/testing lane (DSH + MCP)"
-host: server-00
+host: server-02
 port: 3181
 service: dsh-x
-upstreamTag: dsh-v0.2.3-alpha.4
+upstreamTag: dsh-v0.4.0-rc.1
 featureOverlays:
   - default-model-basalt
-  - mcp-local
+  - mcp-tailnet
 coreOverlay: core
 customPlugins:
   - "@ddvnguyen/dsh-sidebar"
 publicUrl: https://dsh-x.ddvnguyen.com
-DSH_HOME: /mnt/workspace/clouds/dsh-x/data
+DSH_HOME: /mnt/workspace/dsh-x/data/home

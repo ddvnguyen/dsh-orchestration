@@ -178,19 +178,18 @@ Key invariants:
 
 ---
 
-## Multi-Lane Matrix (`z`, `x`, `v`)
+## Multi-Lane Matrix (`z`, `x`)
 
-| Dimension | `dsh-z` | `dsh-x` | `dsh-v` |
-| --- | --- | --- | --- |
-| **Role** | DSH + MMX integration lane | **Experimental** daily/testing lane (DSH + MCP) | **Stable** daily lane (DSH + MCP) |
-| **Host & Runtime** | `server-00` systemd user unit (`:3180`) | `server-00` systemd user unit (`:3181`) | `server-02` Android ARM64 device (`/mnt/workspace/dsh-v`) |
-| **Public URL** | `https://dsh-z.ddvnguyen.com` | `https://dsh-x.ddvnguyen.com` | `https://dsh-v.ddvnguyen.com` |
-| **DSH Update Cadence** | Tracks compatible upstream release / rc | First to receive new upstream alpha/rc tags | Promoted from `dsh-x` once verified; still updated frequently |
-| **Core Overlay** | `overlays/core.yml` | `overlays/core.yml` | `overlays/core.yml` |
-| **Feature Overlays** | `default-model-basalt` + `mmx` | `default-model-basalt` + `mcp-local` | `default-model-basalt` + `mcp-tailnet` |
-| **Custom Plugins** | `@ddvnguyen/dsh-sidebar` (Verdaccio loopback) | `@ddvnguyen/dsh-sidebar` (Verdaccio loopback) | `@ddvnguyen/dsh-sidebar` (Verdaccio over tailnet) |
-| **Preinstalled Plugins** | 19 baseline + `@multica/dsh-plugin` | 19 baseline (NO MMX, NO legacy team-room) | 19 baseline (NO MMX, NO legacy team-room) |
-| **Promotion Flow** | Independent MMX lane | Test new DSH tags, patches & plugins here first | Promote verified release tarball + manifest from `x` → `v` |
+Current since M-1220 (2026-12-27). Lane `v` is retired. Sections of this document that still mention `dsh-v` describe the earlier design.
+
+| Dimension | `dsh-z` | `dsh-x` |
+| --- | --- | --- |
+| **Role** | DSH + MMX integration lane | **Experimental** daily/testing lane (DSH + MCP) |
+| **Host & Runtime** | `server-01` Incus container `dsh-z`, user units `dsh-z` (loopback `:3182`) + `dsh-z-edge` (`:3180`) | `server-02` (Void Linux aarch64), `/mnt/workspace/dsh-x`, `:3181` |
+| **Public URL** | `https://dsh-z.ddvnguyen.com` | `https://dsh-x.ddvnguyen.com` |
+| **DSH Update Cadence** | Tracks compatible upstream release / rc | First to receive new upstream alpha/rc tags |
+| **Feature Overlays** | `default-model-basalt` + `mmx` | `default-model-basalt` + `mcp-tailnet` |
+| **Deploy** | By hand; the CI workflows still target server-00 | By hand |
 
 ---
 
