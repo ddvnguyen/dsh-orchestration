@@ -1,0 +1,4 @@
+# No-op bundle patch: this bundle contributes only the `codemode-lazy-sdk`
+# plugin module, which agent presets (e.g. Codemode) mount by row name.
+# An empty sequence keeps the profile composition untouched at install time.
+[]
