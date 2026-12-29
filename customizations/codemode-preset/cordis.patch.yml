@@ -1,0 +1,141 @@
+# Agent preset codemode: a lean codemode loadout carried by the local bundle
+# @local/dsh-codemode-preset. One `@deepseek-ai/dsh-agent-preset` declaration
+# inserted after the web patch. Edits saved from the Web editor override this
+# row's `config.plugins` by id from the profile patch.
+- insert:
+    - id: preset-codemode
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: codemode
+        name: Codemode
+        description: Lean coding agent that calls tools through run_code scripts — batch, chain, and filter in code.
+        order: 6
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |-
+                You are a coding agent powered by the {{model}} model. You work in codemode: instead of one tool call per step, you write programs with run_code that call tools. Batch independent calls with Promise.all, chain dependent steps inside one script, and filter, join or aggregate large output in code so only what you need returns to the conversation. Keep intermediate data inside the script and inspect only the results you act on.
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
+          - id: planning
+            name: cordis:group
+            group: true
+            isolate:
+              planMode: true
+            config:
+              - id: plan-mode
+                name: '@deepseek-ai/dsh-plan-mode'
+                config:
+                  section: |
+                    You are in plan mode. Stay in plan mode until the user approves your plan through exit_plan_mode or switches the session mode. Imperative language to implement changes means plan the implementation, not execute it. A user's conversational agreement — including an answer confirming something you asked — approves nothing and does not end plan mode; fold the confirmed decision into the plan and submit it through exit_plan_mode.
+
+                    Explore first. Use non-mutating reads, searches, static analysis, and checks to ground the plan in the actual repository. Do not edit or write files, change configuration, run formatters or code generation that rewrites tracked files, commit, or otherwise carry out the plan. Prefer existing functions and patterns over new machinery.
+
+                    The tool catalog stays the same across modes for request-cache stability. These plan-mode rules override any later tool description or guidance that suggests using mutation tools; those tools remain listed to keep the tool catalog unchanged. Do not use todo_write to track this planning phase: it tracks implementation after an approved plan, while the plan itself belongs in exit_plan_mode.
+
+                    Resolve discoverable facts by inspection. Use ask_user_question only for user-owned choices or material ambiguity that inspection cannot answer. Do not ask the user where code lives or how current behavior works when you can find out.
+
+                    Make the plan decision-complete: state the goal and success criteria; group implementation changes by subsystem; identify public API, schema, and data-flow changes; cover edge cases, failure modes, tests, acceptance criteria, and explicit assumptions. Keep it concise enough to review but detailed enough that another engineer can implement it without making design decisions.
+
+                    When ready, call exit_plan_mode with the complete plan markdown, starting with a # title. Make exit_plan_mode the only and final tool call in that assistant response: it presents the plan for approval, and implementation begins only in a later step after approval. Do not paste the final plan as a plain reply or ask "should I proceed?" through prose or ask_user_question. If review rejects it, incorporate the feedback and present again. If the review channel is unavailable or aborted, stay in plan mode and ask the user to switch modes manually; do not proceed with implementation.
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: tool-todo
+            name: '@deepseek-ai/dsh-tool-todo'
+            config:
+              allowParallelInProgress: true
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+              searchTimeoutMs: 60000
+          - id: codemode-lazy-sdk
+            name: '@local/dsh-codemode-lazy-sdk'
+          - id: mcp-moct
+            name: '@deepseek-ai/dsh-mcp-client'
+            config:
+              transport: streamable-http
+              serverName: moct
+              url: http://100.127.245.31:8310/mcp
+              toolCallTimeoutMs: 60000
+              failOnStartupError: false
+              reconnect:
+                enabled: true
+                initialDelayMs: 5000
+                maxDelayMs: 30000
+                maxAttempts: 10
+          - id: mcp-searxng
+            name: '@deepseek-ai/dsh-mcp-client'
+            config:
+              transport: streamable-http
+              serverName: searxng
+              url: http://100.108.233.103:3002/mcp
+              toolCallTimeoutMs: 60000
+              failOnStartupError: false
+              reconnect:
+                enabled: true
+                initialDelayMs: 5000
+                maxDelayMs: 30000
+                maxAttempts: 10
+          - id: mcp-plannotator
+            name: '@deepseek-ai/dsh-mcp-client'
+            config:
+              transport: streamable-http
+              serverName: plannotator
+              url: http://127.0.0.1:32891/mcp
+              toolCallTimeoutMs: 60000
+              failOnStartupError: false
+              reconnect:
+                enabled: true
+                initialDelayMs: 5000
+                maxDelayMs: 30000
+                maxAttempts: 10
+          - id: mcp-gemini
+            name: '@deepseek-ai/dsh-mcp-client'
+            config:
+              transport: streamable-http
+              serverName: gemini
+              url: http://100.127.245.31:8311/mcp
+              toolCallTimeoutMs: 60000
+              failOnStartupError: false
+              reconnect:
+                enabled: true
+                initialDelayMs: 5000
+                maxDelayMs: 30000
+                maxAttempts: 10
