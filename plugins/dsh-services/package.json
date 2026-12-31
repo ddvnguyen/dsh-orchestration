@@ -1,6 +1,6 @@
 {
   "name": "@ddvnguyen/dsh-services",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "DSH Services plugin: tailnet catalog client with last-good cache, Home start page, Services sidebar grouped by catalog group, 3-level native opening with live service tabs, unified quick-open shortcut and Cloudflare Access Sign in popup",
   "type": "module",
   "main": "lib/index.js",

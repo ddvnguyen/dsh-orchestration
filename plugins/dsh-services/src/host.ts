@@ -14,7 +14,7 @@ import type { MmxWaitingItem } from './home.ts'
 import { createServicesHandler } from './server.ts'
 
 /** Default tailnet catalog endpoint. Public DNS returns a Cloudflare Access 302. */
-export const DEFAULT_CATALOG_ENDPOINT = 'http://100.108.233.103/api/services'
+export const DEFAULT_CATALOG_ENDPOINT = 'https://portal.ddvnguyen.com/api/services'
 export const CATALOG_ROUTE_PATH = '/api/services/catalog'
 
 export interface ServicesPluginConfig {

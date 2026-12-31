@@ -496,7 +496,7 @@ const cases: Array<[string, () => void | Promise<void>]> = [
         cachePath: join(dir, 'catalog.json'),
         multicaConfigPath,
       })
-      assert.equal(DEFAULT_CATALOG_ENDPOINT, 'http://100.108.233.103/api/services')
+      assert.equal(DEFAULT_CATALOG_ENDPOINT, 'https://portal.ddvnguyen.com/api/services')
       assert.equal(routes.length, 1)
       assert.equal(routes[0]!.kind, 'exact')
       assert.equal(routes[0]!.path, CATALOG_ROUTE_PATH)
