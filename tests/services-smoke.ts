@@ -552,6 +552,48 @@ const cases: Array<[string, () => void | Promise<void>]> = [
     }
   }],
 
+  ['client bundle: restore waits for the session surface instead of opening a window', async () => {
+    const source = await readFile(new URL('../plugins/dsh-services/lib/client.js', import.meta.url), 'utf8')
+    const timers: Array<() => void> = []
+    const windows: unknown[] = []
+    const opened: string[] = []
+    let ready = false
+    let loaded: { factory: (require: (name: string) => unknown) => { apply: (ctx: unknown) => void } } | undefined
+    const saved = JSON.stringify([{ slug: 'grafana', url: 'https://grafana.ddvnguyen.com/', name: 'Grafana' }])
+    vm.runInNewContext(source, {
+      window: { __ModuleLoader__: { load(entry: typeof loaded) { loaded = entry } }, open(url: unknown) { windows.push(url) }, addEventListener() {}, removeEventListener() {} },
+      location: { hash: '', hostname: 'dsh-z.ddvnguyen.com' },
+      localStorage: { getItem: () => saved, setItem() {} },
+      fetch: async () => ({ ok: true, status: 200, json: async () => ({ entries: [] }) }),
+      setTimeout: (fn: () => void, ms: number) => { if (ms === 250) timers.push(fn); return 1 },
+      clearTimeout() {}, setInterval: () => 1, clearInterval() {},
+    })
+    const ctx = {
+      effect(callback: () => unknown) { callback() },
+      slots: { inject() {} },
+      layout: { selectPanel() {} },
+      sidebarRight: {
+        mounted: { getSnapshot: () => 's1', subscribe: () => () => {} },
+        openTabs: { getSnapshot: () => [], subscribe: () => () => {} },
+        hostPanel() {},
+        openContent(_kind: string, content: { slug: string }) {
+          if (!ready) throw new Error('sidebarRight: no session surface is mounted')
+          opened.push(content.slug)
+        },
+      },
+      sidebarRightTabs: { register() {} },
+      inject() {},
+    }
+    loaded!.factory(() => ({})).apply(ctx)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    assert.equal(timers.length, 1)
+    ready = true
+    timers[0]!()
+    assert.deepEqual(opened, ['grafana'])
+    assert.equal(windows.length, 0)
+  }],
+
   ['client bundle: registers sidebar, Home, Services, live tab, shortcut and Access sign-in', async () => {
     const source = await readFile(new URL('../plugins/dsh-services/lib/client.js', import.meta.url), 'utf8')
     const registrations = {

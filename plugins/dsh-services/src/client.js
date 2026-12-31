@@ -251,6 +251,8 @@ window.__ModuleLoader__.load({
         let sessionsService = null
         const savedTabs = new Map()
         let restored = false
+        let restoreTimer = undefined
+        let restoreAttempts = 0
         let noticeTimer = undefined
 
         function notify(message) {
@@ -295,6 +297,8 @@ window.__ModuleLoader__.load({
             ctx.sidebarRight.openContent(SERVICE_TAB_KIND, params, { key: entry.slug })
             return true
           } catch (_noSession) {
+            // Restore retries later; it must never fall back to a browser window.
+            if (opts.restore) return false
             if (!opts.retry) {
               try {
                 ctx.layout.selectPanel(null)
@@ -405,31 +409,30 @@ window.__ModuleLoader__.load({
         }
 
         function tryRestore() {
-          if (restored) return
+          if (restored || restoreTimer !== undefined) return
           const state = catalogStore.getSnapshot()
           if (state.status !== 'ready' || !state.data) return
           try {
             if (ctx.sidebarRight.mounted.getSnapshot() === undefined) return
           } catch (_noMounted) { return }
-          restored = true
           const saved = parseOpenServiceTabs(storageGet(OPEN_TABS_KEY))
           for (const item of saved) {
             if (item.url) savedTabs.set(item.slug, { slug: item.slug, url: item.url, name: item.name || item.slug })
           }
           const hashSlug = typeof location === 'undefined' ? null : parseServiceDeepLink(location.hash)
-          const order = []
-          for (const item of saved) if (!order.includes(item.slug)) order.push(item.slug)
-          if (hashSlug !== null && !order.includes(hashSlug)) order.push(hashSlug)
+          // The deep-linked tab opens last so it ends up focused.
+          const order = saved.map(item => item.slug).filter(slug => slug !== hashSlug)
+          if (hashSlug !== null) order.push(hashSlug)
           for (const slug of order) {
             const entry = findEntry(slug)
             if (!entry) continue
-            if (slug === hashSlug) continue
-            openTabFor(entry, { retry: true })
+            if (!openTabFor(entry, { restore: true })) {
+              // After a reload `mounted` publishes before the session surface accepts content.
+              if (++restoreAttempts < 40) restoreTimer = setTimeout(() => { restoreTimer = undefined; tryRestore() }, 250)
+              return
+            }
           }
-          if (hashSlug !== null) {
-            const entry = findEntry(hashSlug)
-            if (entry) openTabFor(entry, { retry: true })
-          }
+          restored = true
         }
 
         // ---- components ----
@@ -483,7 +486,6 @@ window.__ModuleLoader__.load({
               h('span', { style: { fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, entry.name),
               h('span', { style: { fontSize: 12, color: COLORS.secondary } }, `${entry.slug} · opens as ${resolveOpen(entry).kind}`)),
             h('span', { style: { display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 } },
-              status !== 'live' && status !== 'unknown' ? h('span', { style: { fontSize: 12, color: COLORS.danger } }, status) : null,
               h(StatusBadge, { entry, nowMs })))
         }
 
@@ -843,6 +845,7 @@ window.__ModuleLoader__.load({
           return () => {
             disposed = true
             clearInterval(interval)
+            if (restoreTimer !== undefined) clearTimeout(restoreTimer)
             unsubscribeCatalog()
             unsubscribeMounted()
             unsubscribeTabs()
