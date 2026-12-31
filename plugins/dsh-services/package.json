@@ -1,0 +1,17 @@
+{
+  "name": "@ddvnguyen/dsh-services",
+  "version": "0.1.0",
+  "description": "DSH Services plugin core: Muximux /api/services catalog client with last-good cache, Home model, native open levels, quick-open parsing and Cloudflare Access sign-in detection",
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src"
+  ],
+  "license": "MIT"
+}
