@@ -23,38 +23,20 @@
  * @module @hydra/dsh-fleet-settings/bin
  */
 
+import { installSignalShutdown, parseHostPortArgs, readCliFlag } from '../../../src/cli-helpers.ts'
 import { FleetSettingsServer } from './server.ts'
 
-function parseArgs(argv: string[]): { host?: string; port?: number; dshWebBaseUrl?: string } {
-  const result: { host?: string; port?: number; dshWebBaseUrl?: string } = {}
-  const read = (flag: string): string | undefined => {
-    const at = argv.indexOf(flag)
-    return at !== -1 && at < argv.length - 1 ? argv[at + 1] : undefined
-  }
-  const host = read('--host')
-  if (host !== undefined) result.host = host
-  const port = read('--port')
-  if (port !== undefined) {
-    const parsed = Number.parseInt(port, 10)
-    if (Number.isFinite(parsed)) result.port = parsed
-  }
-  const dshWebBaseUrl = read('--dsh-web-base-url') ?? process.env.FLEET_SETTINGS_DSH_WEB_BASE_URL
-  if (dshWebBaseUrl !== undefined && dshWebBaseUrl.length > 0) result.dshWebBaseUrl = dshWebBaseUrl
-  return result
-}
-
 async function main(): Promise<void> {
-  const { host, port, dshWebBaseUrl } = parseArgs(process.argv.slice(2))
-  const server = new FleetSettingsServer({ host, port, dshWebBaseUrl })
+  const argv = process.argv.slice(2)
+  const rawBaseUrl = readCliFlag(argv, '--dsh-web-base-url') ?? process.env.FLEET_SETTINGS_DSH_WEB_BASE_URL
+  const server = new FleetSettingsServer({
+    ...parseHostPortArgs(argv),
+    ...(rawBaseUrl !== undefined && rawBaseUrl.length > 0 ? { dshWebBaseUrl: rawBaseUrl } : {}),
+  })
   await server.listen()
   // eslint-disable-next-line no-console
   console.log(`fleet-settings-server listening on http://${server.host}:${server.port} (sessions root ${server.service.ledger.sessionsRoot})`)
-  const shutdown = async (): Promise<void> => {
-    await server.close()
-    process.exit(0)
-  }
-  process.on('SIGINT', () => { void shutdown() })
-  process.on('SIGTERM', () => { void shutdown() })
+  installSignalShutdown(server)
 }
 
 void main().catch((error: unknown) => {

@@ -12,10 +12,11 @@
  * @module @hydra/dsh-fleet-board/server
  */
 
-import { createServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { dirname } from 'node:path'
+import { writeJson } from '../../../src/http-helpers.ts'
 import { withRequestLog, type RequestLogTarget } from '../../../src/request-log.ts'
+import { StandaloneHttpServer } from '../../../src/standalone-server.ts'
 import { FLEET_BOARD_PAGE_HTML } from './page.ts'
 import {
   summarizeEvent,
@@ -123,15 +124,6 @@ function parsePositiveInt(value: string): number | undefined {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined
 }
 
-function writeJson(res: ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'cache-control': 'no-store',
-    'access-control-allow-origin': '*',
-  })
-  res.end(JSON.stringify(body))
-}
-
 /** Standalone server configuration (the `fleet-board-server` bin). */
 export interface FleetBoardServerConfig {
   /** Listen host. Default `127.0.0.1`. */
@@ -152,33 +144,24 @@ export interface FleetBoardServerConfig {
 export class FleetBoardServer {
   private readonly handlers: FleetBoardHandlers
   private readonly feed: FleetBoardFeed
-  private readonly server: ReturnType<typeof createServer>
-  private listenedPort = 0
-  private closed = false
-
-  private readonly configHost: string
-  private readonly configPort: number
+  private readonly http: StandaloneHttpServer
 
   constructor(config: FleetBoardServerConfig = {}, renderOptions: FleetBoardRenderOptions = {}) {
     void renderOptions
-    this.configHost = config.host ?? process.env.FLEET_BOARD_HOST ?? '127.0.0.1'
-    const explicit = config.port ?? Number(process.env.FLEET_BOARD_PORT ?? '3090')
-    this.configPort = Number.isFinite(explicit) ? explicit : 3090
     this.feed = new FleetBoardFeed({ storeDir: config.storeDir, storeFile: config.storeFile })
     this.handlers = createBoardHandlers(this.feed, undefined, {
       svc: 'fleet-board',
       storeDir: dirname(this.feed.path),
     })
-    this.server = createServer((req, res) => {
-      this.dispatch(req, res).catch((error: unknown) => {
-        if (!res.headersSent) {
-          writeJson(res, 500, { ok: false, error: error instanceof Error ? error.message : String(error) })
-        } else {
-          res.destroy()
-        }
-      })
+    this.http = new StandaloneHttpServer({
+      label: 'fleet-board-server',
+      host: config.host,
+      hostEnv: 'FLEET_BOARD_HOST',
+      port: config.port,
+      portEnv: 'FLEET_BOARD_PORT',
+      defaultPort: 3090,
+      dispatch: (req, res) => this.dispatch(req, res),
     })
-    this.server.on('error', (error) => { this.onError(error) })
   }
 
   /** The resolved store path (surface for tests/status). */
@@ -188,35 +171,22 @@ export class FleetBoardServer {
 
   /** The bind host (surface for tests/status). */
   get host(): string {
-    return this.configHost
+    return this.http.host
   }
 
   /** The bound port (OS-assigned when config.port was 0). */
   get port(): number {
-    return this.listenedPort
+    return this.http.port
   }
 
   /** Bind and start listening. */
   listen(): Promise<void> {
-    return new Promise((resolve, reject) => {
-      this.server.once('error', reject)
-      this.server.listen(this.configPort, this.configHost, () => {
-        this.server.off('error', reject)
-        const address = this.server.address()
-        this.listenedPort = address !== null && typeof address === 'object' ? address.port : 0
-        resolve()
-      })
-    })
+    return this.http.listen()
   }
 
   /** Stop accepting connections and close. */
   close(): Promise<void> {
-    if (this.closed) return Promise.resolve()
-    this.closed = true
-    return new Promise((resolve) => {
-      this.server.closeAllConnections()
-      this.server.close(() => resolve())
-    })
+    return this.http.close()
   }
 
   private async dispatch(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -227,11 +197,5 @@ export class FleetBoardServer {
       if (pathname === '/' || pathname === '/fleet-board') return this.handlers.index(req, res)
     }
     writeJson(res, 404, { ok: false, error: `not found: ${req.method ?? ''} ${pathname}` })
-  }
-
-  private onError(error: Error): void {
-    if (this.closed) return
-    // eslint-disable-next-line no-console
-    console.error(`fleet-board-server: ${error.message}`)
   }
 }

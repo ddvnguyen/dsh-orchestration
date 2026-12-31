@@ -44,14 +44,25 @@ import { Context } from '@deepseek-ai/cordis'
 import { withRequestLog, type RequestLogTarget } from '../../../../src/request-log.ts'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { withMountPrefix } from '../../../../src/family-mount.ts'
+import {
+  methodNotAllowed,
+  parseBudgetScope,
+  readJsonBody,
+  requirePositiveNumber,
+  requireString,
+  writeJson,
+} from '../../../../src/http-helpers.ts'
+import { teamList, toAgentView, toSessionRow, type AgentView, type SessionRow } from '../../../../src/view-mappers.ts'
 import type { ScheduleCadence } from '../../../../src/types.ts'
 import type { ScheduleCreateInput, ScheduleUpdatePatch } from '../../../../src/schedule-service.ts'
 import { ScheduleService } from '../../../../src/schedule-service.ts'
-import { FleetAgentService, type FleetAgentProfile } from '../../../fleet-agent/src/service.ts'
+import { FleetAgentService } from '../../../fleet-agent/src/service.ts'
 import { FleetTeamsService } from '../../../fleet-teams/src/service.ts'
 import { FleetBudgetService } from '../../../fleet-budget/src/service.ts'
 import { FleetPolicyService } from '../../../fleet-policy/src/service.ts'
-import { SessionLedger, type SessionLedgerEntry } from '../../../fleet-settings/src/sessions.ts'
+import { SessionLedger } from '../../../fleet-settings/src/sessions.ts'
+
+export type { AgentView, SessionRow }
 
 /** The optional fleet services + durable-dir anchor the API family consumes. */
 export interface FleetSidebarDeps {
@@ -195,7 +206,7 @@ async function dispatchApi(req: IncomingMessage, res: ServerResponse, deps: Flee
     // ---- teams ----
     if (pathname === '/teams') {
       if (req.method !== 'GET') return methodNotAllowed(res, req.method)
-      writeJson(res, 200, teamList(deps))
+      writeJson(res, 200, teamList(teams(deps)))
       return
     }
 
@@ -215,8 +226,8 @@ async function dispatchApi(req: IncomingMessage, res: ServerResponse, deps: Flee
       if (req.method === 'POST') {
         const body = await readJsonBody(req)
         try {
-          const scope = parseBudgetScope(body)
-          const cap = requirePositiveNumber(body, 'cap')
+          const scope = parseBudgetScope(body, { prefix: 'fleet-sidebar', allowTaskKind: true })
+          const cap = requirePositiveNumber(body, 'cap', 'fleet-sidebar')
           const budget = budgets(deps).setBudget({
             scope,
             cap,
@@ -241,9 +252,9 @@ async function dispatchApi(req: IncomingMessage, res: ServerResponse, deps: Flee
       if (req.method === 'POST') {
         const body = await readJsonBody(req)
         try {
-          const posture = requireString(body, 'posture') as 'Strict' | 'Auto' | 'Dangerous'
+          const posture = requireString(body, 'posture', { prefix: 'fleet-sidebar', trim: true }) as 'Strict' | 'Auto' | 'Dangerous'
           const scope = body?.scope === 'identity'
-            ? { kind: 'identity' as const, agentId: requireString(body, 'agentId') }
+            ? { kind: 'identity' as const, agentId: requireString(body, 'agentId', { prefix: 'fleet-sidebar', trim: true }) }
             : { kind: 'context' as const }
           const effective = policy(deps).setPosture(scope, posture, actorOf(body))
           writeJson(res, 200, { ok: true, posture: effective, scope })
@@ -277,16 +288,16 @@ function requireSchedule(deps: FleetSidebarDeps, res: ServerResponse): ScheduleS
 /** Create a schedule from a POST body (target agent, cadence, limits). */
 async function scheduleCreate(schedule: ScheduleService, body: Record<string, unknown> | undefined, res: ServerResponse): Promise<void> {
   try {
-    const prompt = requireString(body, 'prompt')
+    const prompt = requireString(body, 'prompt', { prefix: 'fleet-sidebar', trim: true })
     const cadence = parseCadence(body)
     const input: ScheduleCreateInput = {
       prompt,
       cadence,
       target: parseTarget(body),
       ...(typeof body?.name === 'string' && body.name.length > 0 ? { name: body.name } : {}),
-      ...(body?.maxRuns !== undefined && body.maxRuns !== null ? { maxRuns: requirePositiveNumber(body, 'maxRuns') } : {}),
-      ...(body?.expiresInMs !== undefined && body.expiresInMs !== null ? { expiresInMs: requirePositiveNumber(body, 'expiresInMs') } : {}),
-      ...(body?.expiresAt !== undefined && body.expiresAt !== null ? { expiresAt: requirePositiveNumber(body, 'expiresAt') } : {}),
+      ...(body?.maxRuns !== undefined && body.maxRuns !== null ? { maxRuns: requirePositiveNumber(body, 'maxRuns', 'fleet-sidebar') } : {}),
+      ...(body?.expiresInMs !== undefined && body.expiresInMs !== null ? { expiresInMs: requirePositiveNumber(body, 'expiresInMs', 'fleet-sidebar') } : {}),
+      ...(body?.expiresAt !== undefined && body.expiresAt !== null ? { expiresAt: requirePositiveNumber(body, 'expiresAt', 'fleet-sidebar') } : {}),
     }
     const record = schedule.create(input, actorOf(body))
     writeJson(res, 201, { ok: true, schedule: record })
@@ -345,10 +356,10 @@ function pickSchedulePatch(body: Record<string, unknown> | undefined): ScheduleU
   }
   if (body !== undefined && body.cadence !== undefined) patch.cadence = parseCadence(body)
   if (body !== undefined && body.maxRuns !== undefined) {
-    patch.maxRuns = body.maxRuns === null ? null : requirePositiveNumber(body, 'maxRuns')
+    patch.maxRuns = body.maxRuns === null ? null : requirePositiveNumber(body, 'maxRuns', 'fleet-sidebar')
   }
   if (body !== undefined && body.expiresAt !== undefined) {
-    patch.expiresAt = body.expiresAt === null ? null : requirePositiveNumber(body, 'expiresAt')
+    patch.expiresAt = body.expiresAt === null ? null : requirePositiveNumber(body, 'expiresAt', 'fleet-sidebar')
   }
   return patch
 }
@@ -419,124 +430,7 @@ async function sessionList(deps: FleetSidebarDeps): Promise<{
   }
 }
 
-/** One session row the sidebar Sessions tab renders (ledger-derived). */
-export interface SessionRow {
-  id: string
-  title?: string
-  agentPreset?: string
-  origin?: 'subagent'
-  cwd?: string
-  status: 'running' | 'done' | 'idle'
-  hasActivity: boolean
-  createdAt: number
-  updatedAt: number
-}
-
-function toSessionRow(entry: SessionLedgerEntry): SessionRow {
-  return {
-    id: entry.id,
-    ...(entry.title !== undefined ? { title: entry.title } : {}),
-    ...(entry.agentPreset !== undefined ? { agentPreset: entry.agentPreset } : {}),
-    ...(entry.origin !== undefined ? { origin: entry.origin } : {}),
-    ...(entry.header.cwd !== undefined ? { cwd: entry.header.cwd } : {}),
-    status: entry.status,
-    hasActivity: entry.hasActivity,
-    createdAt: entry.header.createdAt,
-    updatedAt: entry.updatedAt,
-  }
-}
-
-/** Teams + rooms + members + effective grants (the teams tab, read view). */
-function teamList(deps: FleetSidebarDeps): {
-  ok: true
-  teams: Array<{ team: unknown; rooms: Array<{ room: unknown; members: string[]; grants: Record<string, unknown> }> }>
-} {
-  const service = teams(deps)
-  return {
-    ok: true,
-    teams: service.listTeams().map(team => ({
-      team,
-      rooms: service.listRooms(team.id).map(room => {
-        const grants: Record<string, unknown> = {}
-        for (const agentId of room.memberIds) grants[agentId] = service.effectiveGrants(agentId, room.id)
-        return { room, members: room.memberIds, grants }
-      }),
-    })),
-  }
-}
-
-/** The fleet-agent profile surface (public fields only, like fleet-agent-admin). */
-export interface AgentView {
-  agentId: string
-  name: string
-  role: string
-  status: string
-  claimRole?: string
-  cwd?: string
-  tier?: string
-  provider?: string
-  model?: string
-  promptFile?: string
-  avatar?: string
-  enabled: boolean
-  createdAt: number
-  publicKey: string
-}
-
-function toAgentView(profile: FleetAgentProfile): AgentView {
-  return {
-    agentId: profile.agentId,
-    name: profile.name,
-    role: profile.role,
-    status: profile.status,
-    ...(profile.claimRole !== undefined ? { claimRole: profile.claimRole } : {}),
-    ...(profile.cwd !== undefined ? { cwd: profile.cwd } : {}),
-    ...(profile.tier !== undefined ? { tier: profile.tier } : {}),
-    ...(profile.provider !== undefined ? { provider: profile.provider } : {}),
-    ...(profile.model !== undefined ? { model: profile.model } : {}),
-    ...(profile.promptFile !== undefined ? { promptFile: profile.promptFile } : {}),
-    ...(profile.avatar !== undefined ? { avatar: profile.avatar } : {}),
-    enabled: profile.enabled,
-    createdAt: profile.createdAt,
-    publicKey: profile.publicKey,
-  }
-}
-
-// ---- budgets / policy body parsing ----
-
-/** Parse the budget scope from a set-budget body (the fleet-settings shape). */
-function parseBudgetScope(body: Record<string, unknown> | undefined): { kind: 'global' } | { kind: 'agent'; agentId: string } | { kind: 'task-kind'; taskKind: string } {
-  if (body?.scope === undefined) return { kind: 'global' }
-  if (typeof body.scope !== 'object' || body.scope === null) throw new Error('fleet-sidebar: budget scope must be an object')
-  const scope = body.scope as Record<string, unknown>
-  if (scope.kind === 'global') return { kind: 'global' }
-  if (scope.kind === 'agent') {
-    const agentId = scope.agentId
-    if (typeof agentId !== 'string' || agentId.length === 0) throw new Error('fleet-sidebar: agent budget scope requires a string agentId')
-    return { kind: 'agent', agentId }
-  }
-  if (scope.kind === 'task-kind') {
-    const taskKind = scope.taskKind
-    if (typeof taskKind !== 'string' || taskKind.length === 0) throw new Error('fleet-sidebar: task-kind budget scope requires a string taskKind')
-    return { kind: 'task-kind', taskKind }
-  }
-  throw new Error(`fleet-sidebar: unknown budget scope kind "${String(scope.kind)}"`)
-}
-
 // ---- helpers ----
-
-function writeJson(res: ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'cache-control': 'no-store',
-    'access-control-allow-origin': '*',
-  })
-  res.end(JSON.stringify(body))
-}
-
-function methodNotAllowed(res: ServerResponse, method: string | undefined): void {
-  writeJson(res, 405, { ok: false, error: `method not allowed: ${method ?? ''}` })
-}
 
 function notFound(res: ServerResponse, what: string): void {
   writeJson(res, 404, { ok: false, error: `not found: ${what}` })
@@ -544,53 +438,4 @@ function notFound(res: ServerResponse, what: string): void {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
-}
-
-/** Read + parse a small JSON request body. */
-function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown> | undefined> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = []
-    let size = 0
-    req.on('data', (chunk: Buffer) => {
-      size += chunk.length
-      if (size > 1_000_000) {
-        reject(new Error('request body too large'))
-        req.destroy()
-        return
-      }
-      chunks.push(chunk)
-    })
-    req.on('end', () => {
-      const raw = Buffer.concat(chunks).toString('utf8').trim()
-      if (raw.length === 0) {
-        resolve(undefined)
-        return
-      }
-      try {
-        const parsed: unknown = JSON.parse(raw)
-        resolve(parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
-          ? parsed as Record<string, unknown>
-          : undefined)
-      } catch (error) {
-        reject(error instanceof Error ? error : new Error(String(error)))
-      }
-    })
-    req.on('error', reject)
-  })
-}
-
-function requireString(body: Record<string, unknown> | undefined, key: string): string {
-  const value = body?.[key]
-  if (typeof value !== 'string' || value.trim().length === 0) {
-    throw new Error(`fleet-sidebar: "${key}" must be a non-empty string`)
-  }
-  return value.trim()
-}
-
-function requirePositiveNumber(body: Record<string, unknown> | undefined, key: string): number {
-  const value = body?.[key]
-  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
-    throw new Error(`fleet-sidebar: "${key}" must be a positive number`)
-  }
-  return value
 }

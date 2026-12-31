@@ -28,13 +28,14 @@
  * @module @hydra/dsh-fleet-teams-ui/server
  */
 
-import { createServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { withMountPrefix } from '../../../src/family-mount.ts'
+import { methodNotAllowed, readJsonBody, requireString, writeJson } from '../../../src/http-helpers.ts'
 import { withRequestLog, type RequestLogTarget } from '../../../src/request-log.ts'
+import { StandaloneHttpServer } from '../../../src/standalone-server.ts'
 import { teamsUiPageHtml } from './page.ts'
 import { ProfileStore, senderBadge, type SenderBadge } from './identity.ts'
 import { TeamsUiOverlay, type RoomOverlay } from './overlay.ts'
@@ -310,8 +311,8 @@ function compose(deps: TeamsUiDeps, roomId: string, body: Record<string, unknown
   post: RoomPost
   sender: SenderBadge
 } {
-  const actor = requireActor(body)
-  const text = requireString(body, 'body')
+  const actor = requireString(body, 'actor', 'fleet-teams-ui')
+  const text = requireString(body, 'body', 'fleet-teams-ui')
   const post = deps.teams.post(roomId, text, actor)
   return { ok: true, post, sender: senderBadge(actor, deps.profiles.get(actor)) }
 }
@@ -327,7 +328,7 @@ function applySettings(
   overlay: RoomOverlay
   grantsUpdated: boolean
 } {
-  const actor = requireActor(body)
+  const actor = requireString(body, 'actor', 'fleet-teams-ui')
   const room = deps.teams.getRoom(roomId)
   if (room === undefined) throw new Error(`fleet-teams-ui: room "${roomId}" not found`)
 
@@ -353,11 +354,11 @@ function applySettings(
   }
 
   // Membership: join / leave the room (grant-checked by fleet-teams).
-  if (body?.join !== undefined) deps.teams.joinRoom(roomId, requireString(body, 'join'))
-  if (body?.leave !== undefined) deps.teams.leaveRoom(roomId, requireString(body, 'leave'))
+  if (body?.join !== undefined) deps.teams.joinRoom(roomId, requireString(body, 'join', 'fleet-teams-ui'))
+  if (body?.leave !== undefined) deps.teams.leaveRoom(roomId, requireString(body, 'leave', 'fleet-teams-ui'))
 
   // Rename / archive: the UI-layer overlay (fleet-teams has no seam; follow-up).
-  if (body?.displayName !== undefined) deps.overlay.setDisplayName(roomId, requireString(body, 'displayName'))
+  if (body?.displayName !== undefined) deps.overlay.setDisplayName(roomId, requireString(body, 'displayName', 'fleet-teams-ui'))
   if (body?.archived !== undefined) deps.overlay.setArchived(roomId, body.archived === true)
 
   const updated = deps.teams.getRoom(roomId)!
@@ -390,70 +391,10 @@ function timelineKey(post: RoomPost): string {
   return `tl:${post.actor}:${post.ts}:${post.body}`
 }
 
-function requireActor(body: Record<string, unknown> | undefined): string {
-  if (body === undefined || typeof body.actor !== 'string' || body.actor.length === 0) {
-    throw new Error('fleet-teams-ui: a non-empty "actor" is required')
-  }
-  return body.actor
-}
-
-function requireString(body: Record<string, unknown> | undefined, key: string): string {
-  if (body === undefined || typeof body[key] !== 'string' || (body[key] as string).length === 0) {
-    throw new Error(`fleet-teams-ui: a non-empty "${key}" is required`)
-  }
-  return body[key] as string
-}
-
 function parsePositiveInt(value: string | null): number | undefined {
   if (value === null) return undefined
   const parsed = Number.parseInt(value, 10)
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined
-}
-
-function writeJson(res: ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'cache-control': 'no-store',
-    'access-control-allow-origin': '*',
-  })
-  res.end(JSON.stringify(body))
-}
-
-function methodNotAllowed(res: ServerResponse, method: string | undefined): void {
-  writeJson(res, 405, { ok: false, error: `method not allowed: ${method ?? ''}` })
-}
-
-/** Read + parse a small JSON request body (composer/settings posts are tiny). */
-function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown> | undefined> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = []
-    let size = 0
-    req.on('data', (chunk: Buffer) => {
-      size += chunk.length
-      if (size > 1_000_000) {
-        reject(new Error('request body too large'))
-        req.destroy()
-        return
-      }
-      chunks.push(chunk)
-    })
-    req.on('end', () => {
-      const raw = Buffer.concat(chunks).toString('utf8').trim()
-      if (raw.length === 0) {
-        resolve(undefined)
-        return
-      }
-      try {
-        const parsed: unknown = JSON.parse(raw)
-        resolve(parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
-          ? parsed as Record<string, unknown>
-          : undefined)
-      } catch (error) {
-        reject(error instanceof Error ? error : new Error(String(error)))
-      }
-    })
-    req.on('error', reject)
-  })
 }
 
 /** Standalone server configuration (the `fleet-teams-ui-server` bin). */
@@ -475,12 +416,7 @@ export interface FleetTeamsUiServerConfig {
 export class FleetTeamsUiServer {
   private readonly teams: FleetTeamsService
   private readonly handlers: TeamsUiHandlers
-  private readonly server: ReturnType<typeof createServer>
-  private listenedPort = 0
-  private closed = false
-
-  private readonly configHost: string
-  private readonly configPort: number
+  private readonly http: StandaloneHttpServer
 
   constructor(config: FleetTeamsUiServerConfig = {}) {
     const ctx = new Context()
@@ -497,23 +433,19 @@ export class FleetTeamsUiServer {
       profiles: new ProfileStore({ home: config.home }),
       ...(config.home !== undefined ? { storeDir } : {}),
     }
-    this.configHost = config.host ?? process.env.FLEET_TEAMS_UI_HOST ?? '127.0.0.1'
-    const explicit = config.port ?? Number(process.env.FLEET_TEAMS_UI_PORT ?? '3092')
-    this.configPort = Number.isFinite(explicit) ? explicit : 3092
     this.handlers = createTeamsUiHandlers(deps, undefined, '', {
       svc: 'fleet-teams-ui',
       storeDir: join(config.home ?? resolveDshHome(), 'fleet'),
     })
-    this.server = createServer((req, res) => {
-      this.dispatch(req, res).catch((error: unknown) => {
-        if (!res.headersSent) {
-          writeJson(res, 500, { ok: false, error: error instanceof Error ? error.message : String(error) })
-        } else {
-          res.destroy()
-        }
-      })
+    this.http = new StandaloneHttpServer({
+      label: 'fleet-teams-ui-server',
+      host: config.host,
+      hostEnv: 'FLEET_TEAMS_UI_HOST',
+      port: config.port,
+      portEnv: 'FLEET_TEAMS_UI_PORT',
+      defaultPort: 3092,
+      dispatch: (req, res) => this.dispatch(req, res),
     })
-    this.server.on('error', (error) => { this.onError(error) })
   }
 
   /** The live teams service backing this server (surface for tests). */
@@ -523,35 +455,22 @@ export class FleetTeamsUiServer {
 
   /** The bind host (surface for tests/status). */
   get host(): string {
-    return this.configHost
+    return this.http.host
   }
 
   /** The bound port (OS-assigned when config.port was 0). */
   get port(): number {
-    return this.listenedPort
+    return this.http.port
   }
 
   /** Bind and start listening. */
   listen(): Promise<void> {
-    return new Promise((resolve, reject) => {
-      this.server.once('error', reject)
-      this.server.listen(this.configPort, this.configHost, () => {
-        this.server.off('error', reject)
-        const address = this.server.address()
-        this.listenedPort = address !== null && typeof address === 'object' ? address.port : 0
-        resolve()
-      })
-    })
+    return this.http.listen()
   }
 
   /** Stop accepting connections and close. */
   close(): Promise<void> {
-    if (this.closed) return Promise.resolve()
-    this.closed = true
-    return new Promise((resolve) => {
-      this.server.closeAllConnections()
-      this.server.close(() => resolve())
-    })
+    return this.http.close()
   }
 
   private async dispatch(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -560,12 +479,6 @@ export class FleetTeamsUiServer {
     if (pathname === '/' || pathname === '/fleet-teams-ui' || pathname === '/fleet-teams-ui/') return this.handlers.index(req, res)
     if (pathname.startsWith('/api/')) return this.handlers.api(req, res)
     writeJson(res, 404, { ok: false, error: `not found: ${req.method ?? ''} ${pathname}` })
-  }
-
-  private onError(error: Error): void {
-    if (this.closed) return
-    // eslint-disable-next-line no-console
-    console.error(`fleet-teams-ui-server: ${error.message}`)
   }
 }
 
