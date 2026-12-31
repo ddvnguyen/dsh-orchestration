@@ -73,6 +73,11 @@ function parseHealth(record: Record<string, unknown>): ServiceHealth {
   const raw = pick(record, 'health', 'status')
   if (raw === 'up' || raw === 'ok') return 'up'
   if (raw === 'down' || raw === 'error') return 'down'
+  // The portal reports `live: boolean`; it is meaningful only once a probe ran
+  // (`checked_at` set), and disabled entries are never probed.
+  if (typeof record['live'] === 'boolean' && str(record['checked_at']) !== null) {
+    return record['live'] ? 'up' : 'down'
+  }
   return 'unknown'
 }
 
@@ -90,7 +95,7 @@ function parseEntry(record: Record<string, unknown>): CatalogEntry | null {
     pinned: record['pinned'] === true,
     kind: record['kind'] === 'api' ? 'api' : 'page',
     health: parseHealth(record),
-    downSince: str(record['down_since']),
+    downSince: str(pick(record, 'down_since', 'downSince')),
   }
 }
 

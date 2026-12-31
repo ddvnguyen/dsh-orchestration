@@ -58,6 +58,27 @@ const hangingFetch = ((_input: string, init?: { signal?: AbortSignal }) =>
   })) as unknown as typeof fetch
 
 const cases: Array<[string, () => void | Promise<void>]> = [
+  ['portal rows (live/checked_at/down_since) keep health and downtime through the cache', async () => {
+    const at = '2026-12-31T04:52:20Z'
+    const row = (slug: string, extra: object) => ({ slug, url: `https://${slug}.ddvnguyen.com/`, ...extra })
+    const catalog = parseCatalog({ services: [
+      row('grafana', { live: true, checked_at: at, down_since: null }),
+      row('coder', { live: false, checked_at: at, down_since: at }),
+      row('new', { live: false, checked_at: null, down_since: null }),
+    ] })
+    const expected = [['up', null], ['down', at], ['unknown', null]]
+    assert.deepEqual(catalog.entries.map(e => [e.health, e.downSince]), expected)
+    const dir = await mkdtemp(join(process.cwd(), '.services-smoke-'))
+    try {
+      const path = join(dir, 'catalog.json')
+      await writeCatalogCache(path, catalog, new Date(at))
+      const cached = await readCatalogCache(path)
+      assert.deepEqual(cached?.entries.map(e => [e.health, e.downSince]), expected)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  }],
+
   ['parseCatalog accepts an array and {services}/{entries} envelopes', () => {
     const rows = [{ slug: 'freebuff', url: 'https://freebuff.ddvnguyen.com' }]
     assert.equal(parseCatalog(rows).entries.length, 1)

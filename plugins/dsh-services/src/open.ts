@@ -13,7 +13,7 @@ export type OpenAction =
 
 /**
  * Services that must always open in a normal browser window (Owner decision for
- * the S3 spec). Slugs are assumed from the spec and must be confirmed against the live catalog.
+ * the S3 spec). Slugs match the live portal catalog.
  */
 export const ALWAYS_WINDOW_SLUGS: ReadonlySet<string> = new Set(['pocket-id', 'approval-gate'])
 

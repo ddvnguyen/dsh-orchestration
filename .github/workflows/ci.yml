@@ -24,3 +24,6 @@ jobs:
 
       - name: Run reconciler unit tests
         run: npx tsx tests/reconciler-smoke.ts
+
+      - name: Run dsh-services smoke tests
+        run: npx tsx tests/services-smoke.ts
