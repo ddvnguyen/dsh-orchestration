@@ -15,6 +15,7 @@ import {
   CatalogUnavailableError,
   ALWAYS_WINDOW_SLUGS,
   buildHome,
+  createServicesHandler,
   fetchCatalog,
   formatDowntime,
   isAccessLoginRedirect,
@@ -287,6 +288,77 @@ const cases: Array<[string, () => void | Promise<void>]> = [
     assert.equal(isAccessLoginRedirect('https://grafana.ddvnguyen.com/d/home'), false)
     assert.equal(isAccessLoginRedirect(null), false)
     assert.equal(isAccessLoginRedirect('http://[bad'), false)
+  }],
+
+  ['services handler: GET returns live catalog with open actions and home model', async () => {
+    const dir = await mkdtemp(join(process.env['TMPDIR'] ?? process.cwd(), 'dsh-services-smoke-'))
+    try {
+      const handler = createServicesHandler({
+        endpoint: 'http://portal.test/api/services',
+        cachePath: join(dir, 'catalog.json'),
+        now: () => new Date('2026-12-31T12:00:00Z'),
+        fetchImpl: fakeFetch(() => jsonResponse([
+          { slug: 'grafana', url: 'https://grafana.ddvnguyen.com', pinned: true, live: true, checked_at: '2026-12-31T11:59:00Z' },
+          { slug: 'opencode', url: 'https://opencode.ddvnguyen.com', live: false, checked_at: '2026-12-31T11:59:00Z', down_since: '2026-12-31T11:00:00Z' },
+          { slug: 'pocket-id', url: 'https://id.ddvnguyen.com', level: 'tab' },
+        ])),
+        mmxItems: async () => [
+          { identifier: 'M-750', title: 'code-server', status: 'wait_for_decision' },
+          { identifier: 'M-1', title: 'x', status: 'todo' },
+        ],
+      })
+      const res = await handler(new Request('http://dsh.test/api/services/catalog'))
+      assert.equal(res.status, 200)
+      assert.equal(res.headers.get('cache-control'), 'no-store')
+      const body = await res.json() as {
+        source: string; banner: string | null
+        entries: Array<{ slug: string; health: string; open: { kind: string } }>
+        home: { pinned: string[]; down: Array<{ slug: string; downtime: string | null }>; waitingOnOwner: Array<{ identifier: string }>; mmxAvailable: boolean }
+      }
+      assert.equal(body.source, 'live')
+      assert.equal(body.banner, null)
+      assert.deepEqual(body.entries.map(e => [e.slug, e.health, e.open.kind]), [
+        ['grafana', 'up', 'tab'], ['opencode', 'down', 'tab'], ['pocket-id', 'unknown', 'window'],
+      ])
+      assert.deepEqual(body.home.pinned, ['grafana'])
+      assert.deepEqual(body.home.down, [{ slug: 'opencode', downtime: 'down 1h 0m' }])
+      assert.deepEqual(body.home.waitingOnOwner.map(i => i.identifier), ['M-750'])
+      assert.equal(body.home.mmxAvailable, true)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  }],
+
+  ['services handler: portal down serves cache with banner; failing MMX source degrades to empty', async () => {
+    const dir = await mkdtemp(join(process.env['TMPDIR'] ?? process.cwd(), 'dsh-services-smoke-'))
+    try {
+      const cachePath = join(dir, 'catalog.json')
+      await writeCatalogCache(cachePath, parseCatalog([{ slug: 'komodo', url: 'https://komodo.ddvnguyen.com' }]), new Date('2026-12-31T09:00:00Z'))
+      const handler = createServicesHandler({
+        endpoint: 'http://portal.test/api/services',
+        cachePath,
+        now: () => new Date('2026-12-31T12:00:00Z'),
+        fetchImpl: fakeFetch(() => jsonResponse({}, 503)),
+        mmxItems: async () => { throw new Error('mmx down') },
+      })
+      const res = await handler(new Request('http://dsh.test/api/services/catalog'))
+      const body = await res.json() as { source: string; banner: string; entries: Array<{ slug: string }>; home: { waitingOnOwner: unknown[]; mmxAvailable: boolean } }
+      assert.equal(res.status, 200)
+      assert.equal(body.source, 'cache')
+      assert.ok(body.banner.startsWith(SERVER_DOWN_LABEL))
+      assert.deepEqual(body.entries.map(e => e.slug), ['komodo'])
+      assert.deepEqual(body.home.waitingOnOwner, [])
+      assert.equal(body.home.mmxAvailable, false)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  }],
+
+  ['services handler: non-GET is rejected with 405', async () => {
+    const handler = createServicesHandler({ endpoint: 'http://portal.test', cachePath: '/unused', fetchImpl: hangingFetch })
+    const res = await handler(new Request('http://dsh.test/api/services/catalog', { method: 'POST' }))
+    assert.equal(res.status, 405)
+    assert.equal(res.headers.get('allow'), 'GET, HEAD')
   }],
 ]
 
