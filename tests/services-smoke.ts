@@ -9,12 +9,16 @@
  */
 
 import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import vm from 'node:vm'
 import {
   CatalogUnavailableError,
   ALWAYS_WINDOW_SLUGS,
   buildHome,
+  createServicesHandler,
   fetchCatalog,
   formatDowntime,
   isAccessLoginRedirect,
@@ -25,8 +29,27 @@ import {
   resolveOpen,
   SERVER_DOWN_LABEL,
   writeCatalogCache,
+  buildQuickOpenResults,
+  groupServices,
+  HOME_PANEL_ID,
+  parseOpenServiceTabs,
+  parseServiceDeepLink,
+  portUrl,
+  serializeOpenServiceTabs,
+  serviceDeepLink,
+  serviceStatus,
+  SERVICES_PANEL_ID,
+  SERVICE_TAB_ID,
+  SERVICE_TAB_KIND,
   type CatalogEntry,
 } from '../plugins/dsh-services/src/index.ts'
+import {
+  apply as applyHost,
+  CATALOG_ROUTE_PATH,
+  DEFAULT_CATALOG_ENDPOINT,
+  fetchMmxItems,
+  type HostContext,
+} from '../plugins/dsh-services/src/host.ts'
 
 function entry(overrides: Partial<CatalogEntry> & { slug: string }): CatalogEntry {
   return {
@@ -287,6 +310,456 @@ const cases: Array<[string, () => void | Promise<void>]> = [
     assert.equal(isAccessLoginRedirect('https://grafana.ddvnguyen.com/d/home'), false)
     assert.equal(isAccessLoginRedirect(null), false)
     assert.equal(isAccessLoginRedirect('http://[bad'), false)
+  }],
+
+  ['services handler: GET returns live catalog with open actions and home model', async () => {
+    const dir = await mkdtemp(join(process.env['TMPDIR'] ?? process.cwd(), 'dsh-services-smoke-'))
+    try {
+      const handler = createServicesHandler({
+        endpoint: 'http://portal.test/api/services',
+        cachePath: join(dir, 'catalog.json'),
+        now: () => new Date('2026-12-31T12:00:00Z'),
+        fetchImpl: fakeFetch(() => jsonResponse([
+          { slug: 'grafana', url: 'https://grafana.ddvnguyen.com', pinned: true, live: true, checked_at: '2026-12-31T11:59:00Z' },
+          { slug: 'opencode', url: 'https://opencode.ddvnguyen.com', live: false, checked_at: '2026-12-31T11:59:00Z', down_since: '2026-12-31T11:00:00Z' },
+          { slug: 'pocket-id', url: 'https://id.ddvnguyen.com', level: 'tab' },
+        ])),
+        mmxItems: async () => [
+          { identifier: 'M-750', title: 'code-server', status: 'wait_for_decision' },
+          { identifier: 'M-1', title: 'x', status: 'todo' },
+        ],
+      })
+      const res = await handler(new Request('http://dsh.test/api/services/catalog'))
+      assert.equal(res.status, 200)
+      assert.equal(res.headers.get('cache-control'), 'no-store')
+      const body = await res.json() as {
+        source: string; banner: string | null
+        entries: Array<{ slug: string; health: string; open: { kind: string } }>
+        home: { pinned: string[]; down: Array<{ slug: string; downtime: string | null }>; waitingOnOwner: Array<{ identifier: string }>; mmxAvailable: boolean }
+      }
+      assert.equal(body.source, 'live')
+      assert.equal(body.banner, null)
+      assert.deepEqual(body.entries.map(e => [e.slug, e.health, e.open.kind]), [
+        ['grafana', 'up', 'tab'], ['opencode', 'down', 'tab'], ['pocket-id', 'unknown', 'window'],
+      ])
+      assert.deepEqual(body.home.pinned, ['grafana'])
+      assert.deepEqual(body.home.down, [{ slug: 'opencode', downtime: 'down 1h 0m' }])
+      assert.deepEqual(body.home.waitingOnOwner.map(i => i.identifier), ['M-750'])
+      assert.equal(body.home.mmxAvailable, true)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  }],
+
+  ['services handler: portal down serves cache with banner; failing MMX source degrades to empty', async () => {
+    const dir = await mkdtemp(join(process.env['TMPDIR'] ?? process.cwd(), 'dsh-services-smoke-'))
+    try {
+      const cachePath = join(dir, 'catalog.json')
+      await writeCatalogCache(cachePath, parseCatalog([{ slug: 'komodo', url: 'https://komodo.ddvnguyen.com' }]), new Date('2026-12-31T09:00:00Z'))
+      const handler = createServicesHandler({
+        endpoint: 'http://portal.test/api/services',
+        cachePath,
+        now: () => new Date('2026-12-31T12:00:00Z'),
+        fetchImpl: fakeFetch(() => jsonResponse({}, 503)),
+        mmxItems: async () => { throw new Error('mmx down') },
+      })
+      const res = await handler(new Request('http://dsh.test/api/services/catalog'))
+      const body = await res.json() as { source: string; banner: string; entries: Array<{ slug: string }>; home: { waitingOnOwner: unknown[]; mmxAvailable: boolean } }
+      assert.equal(res.status, 200)
+      assert.equal(body.source, 'cache')
+      assert.ok(body.banner.startsWith(SERVER_DOWN_LABEL))
+      assert.deepEqual(body.entries.map(e => e.slug), ['komodo'])
+      assert.deepEqual(body.home.waitingOnOwner, [])
+      assert.equal(body.home.mmxAvailable, false)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  }],
+
+  ['services handler: non-GET is rejected with 405', async () => {
+    const handler = createServicesHandler({ endpoint: 'http://portal.test', cachePath: '/unused', fetchImpl: hangingFetch })
+    const res = await handler(new Request('http://dsh.test/api/services/catalog', { method: 'POST' }))
+    assert.equal(res.status, 405)
+    assert.equal(res.headers.get('allow'), 'GET, HEAD')
+  }],
+
+  ['client model: grouping, status labels, deep links, persisted tabs and port URLs', () => {
+    const entries = [
+      entry({ slug: 'grafana', name: 'Grafana', group: 'Apps', pinned: true }),
+      entry({ slug: 'opencode', name: 'OpenCode', group: 'Agents', health: 'down', downSince: '2026-12-31T11:00:00Z' }),
+      entry({ slug: 'komodo', name: 'Komodo', group: 'Infra' }),
+      entry({ slug: 'vault', name: 'Vault', group: 'Infra', health: 'unknown' }),
+    ]
+    const groups = groupServices(entries)
+    assert.deepEqual(groups.map(g => [g.group, g.entries.map(e => e.slug)]), [
+      ['Apps', ['grafana']],
+      ['Agents', ['opencode']],
+      ['Infra', ['komodo', 'vault']],
+    ])
+    const now = Date.parse('2026-12-31T12:00:00Z')
+    assert.equal(serviceStatus(entries[0]!, now), 'live')
+    assert.equal(serviceStatus(entries[1]!, now), 'down 1h 0m')
+    assert.equal(serviceStatus(entries[3]!, now), 'unknown')
+    assert.equal(serviceDeepLink('pocket-id'), '#/services/pocket-id')
+    assert.equal(parseServiceDeepLink('#/services/pocket-id'), 'pocket-id')
+    assert.equal(parseServiceDeepLink('/services/grafana'), 'grafana')
+    assert.equal(parseServiceDeepLink('#/services/'), null)
+    assert.equal(parseServiceDeepLink('#/other'), null)
+    assert.equal(parseServiceDeepLink('%'), null)
+    assert.equal(serializeOpenServiceTabs(['a', 'b', 'a']), '["a","b"]')
+    assert.deepEqual(parseOpenServiceTabs('["a","b"]'), ['a', 'b'])
+    assert.deepEqual(parseOpenServiceTabs('not json'), [])
+    assert.deepEqual(parseOpenServiceTabs('{"a":1}'), [])
+    assert.equal(portUrl(45002, 'dsh-z.ddvnguyen.com'), 'http://dsh-z.ddvnguyen.com:45002')
+    assert.equal(portUrl(45002, ''), 'http://100.127.245.31:45002')
+  }],
+
+  ['client model: unified quick-open searches services, issues, sessions and :port', () => {
+    const entries = [
+      entry({ slug: 'grafana', name: 'Grafana', group: 'Apps' }),
+      entry({ slug: 'pocket-id', name: 'Pocket ID', group: 'Infra', level: 'window' }),
+    ]
+    const base = {
+      entries,
+      sessions: [{ id: 's-1234', title: 'Fix services plugin' }],
+      issues: [{ identifier: 'M-750', title: 'code-server', status: 'wait_for_decision' }],
+      nowMs: Date.parse('2026-12-31T12:00:00Z'),
+      hostname: 'dsh-z.ddvnguyen.com',
+    }
+    const port = buildQuickOpenResults(':45002', base)
+    assert.equal(port.length, 1)
+    assert.deepEqual(port[0]!.action, { kind: 'open-port', port: 45002, url: 'http://dsh-z.ddvnguyen.com:45002' })
+
+    const issue = buildQuickOpenResults('m-750', base)
+    assert.equal(issue[0]!.kind, 'issue')
+    assert.equal(issue[0]!.label, 'M-750')
+    assert.deepEqual(issue[0]!.action, { kind: 'open-issue', identifier: 'M-750' })
+    assert.ok(issue[0]!.sublabel.includes('code-server'))
+
+    const service = buildQuickOpenResults('graf', base)
+    assert.equal(service[0]!.kind, 'service')
+    assert.equal(service[0]!.action.kind, 'open-service')
+    assert.equal(service[0]!.sublabel, 'Apps · live')
+
+    const session = buildQuickOpenResults('services plugin', base)
+    assert.equal(session[0]!.kind, 'session')
+    assert.deepEqual(session[0]!.action, { kind: 'open-session', sessionId: 's-1234' })
+
+    assert.deepEqual(buildQuickOpenResults('   ', base), [])
+  }],
+
+  ['host plugin: registers GET /api/services/catalog and serves the live catalog', async () => {
+    const dir = await mkdtemp(join(process.env['TMPDIR'] ?? process.cwd(), 'dsh-services-host-'))
+    const server = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ services: [{ slug: 'grafana', name: 'Grafana', url: 'https://grafana.ddvnguyen.com/', pinned: true, live: true, checked_at: '2026-12-31T11:59:00Z' }] }))
+    })
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const port = (server.address() as AddressInfo).port
+      const routes: Array<{ kind: string; path: string; resource: (request: Request) => Promise<Response> }> = []
+      const labels: string[] = []
+      const ctx: HostContext = {
+        effect(callback, label) {
+          if (label !== undefined) labels.push(label)
+          const dispose = callback()
+          return dispose ?? (() => {})
+        },
+        webServer: {
+          register(route) {
+            routes.push(route)
+            return () => {}
+          },
+        },
+      }
+      applyHost(ctx, {
+        catalogEndpoint: `http://127.0.0.1:${port}/api/services`,
+        cachePath: join(dir, 'catalog.json'),
+      })
+      assert.equal(DEFAULT_CATALOG_ENDPOINT, 'http://100.108.233.103/api/services')
+      assert.equal(routes.length, 1)
+      assert.equal(routes[0]!.kind, 'exact')
+      assert.equal(routes[0]!.path, CATALOG_ROUTE_PATH)
+      assert.equal(CATALOG_ROUTE_PATH, '/api/services/catalog')
+      assert.ok(labels.some(label => label.includes('dsh-services')))
+
+      const response = await routes[0]!.resource(new Request('http://dsh.test/api/services/catalog'))
+      assert.equal(response.status, 200)
+      const body = await response.json() as { source: string; entries: Array<{ slug: string; open: { kind: string } }>; home: { pinned: string[] } }
+      assert.equal(body.source, 'live')
+      assert.deepEqual(body.entries.map(e => [e.slug, e.open.kind]), [['grafana', 'tab']])
+      assert.deepEqual(body.home.pinned, ['grafana'])
+
+      const bad = await routes[0]!.resource(new Request('http://dsh.test/api/services/catalog', { method: 'POST' }))
+      assert.equal(bad.status, 405)
+
+      const mmx = await fetchMmxItems(`http://127.0.0.1:${port}/api/services`, async () => new Response(JSON.stringify({ items: [{ identifier: 'M-750', title: 'code-server', status: 'wait_for_decision' }, { bad: true }] }), { status: 200 }))
+      assert.deepEqual(mmx, [{ identifier: 'M-750', title: 'code-server', status: 'wait_for_decision' }])
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()))
+      await rm(dir, { recursive: true, force: true })
+    }
+  }],
+
+  ['client bundle: registers sidebar, Home, Services, live tab, shortcut and Access sign-in', async () => {
+    const source = await readFile(new URL('../plugins/dsh-services/lib/client.js', import.meta.url), 'utf8')
+    const registrations = {
+      sidebarEntries: [] as Array<{ options: Record<string, unknown>; component: unknown }>,
+      main: [] as Array<{ options: Record<string, unknown>; component: unknown }>,
+      tabDefs: [] as Array<Record<string, unknown>>,
+      tabBodies: [] as Array<{ options: Record<string, unknown>; component: unknown }>,
+      tabTitles: [] as Array<{ options: Record<string, unknown>; component: unknown }>,
+      overlays: [] as Array<{ options: Record<string, unknown>; component: unknown }>,
+      shortcuts: [] as Array<Record<string, unknown>>,
+    }
+    let liveTabs: Array<{ kind: string; contentId: string }> = []
+    const tabListeners: Array<() => void> = []
+    const openContentCalls: Array<{ kind: string; content: Record<string, unknown>; options: Record<string, unknown> }> = []
+    const selectedPanels: Array<string | null> = []
+    const openedWindows: Array<Array<string | undefined>> = []
+    const openedSessions: string[] = []
+    const historyHashes: string[] = []
+    const storage = new Map<string, string>()
+    const popup = { closed: false }
+    const fakeTimers: Array<{ fn: () => void; ms: number; kind: string }> = []
+
+    const fakeReact = {
+      createElement(type: unknown, props: Record<string, unknown> | null, ...children: unknown[]) {
+        return { type, props: props ?? {}, children: children.flat() }
+      },
+      useState(initial: unknown) {
+        const value = typeof initial === 'function' ? (initial as () => unknown)() : initial
+        return [value, () => {}]
+      },
+      useRef(value: unknown) { return { current: value } },
+      useEffect(fn: () => unknown) { const cleanup = fn(); return cleanup },
+      useMemo(fn: () => unknown) { return fn() },
+      useCallback(fn: unknown) { return fn },
+      useSyncExternalStore(_subscribe: unknown, get: () => unknown) { return get() },
+    }
+
+    let loaded: { id: string; factory: (require: (name: string) => unknown) => { inject: string[]; apply: (ctx: unknown) => void } } | undefined
+    const catalogPayload = {
+      source: 'live',
+      banner: null,
+      savedAt: '2026-12-31T12:00:00Z',
+      entries: [
+        { slug: 'grafana', name: 'Grafana', group: 'Apps', url: 'https://grafana.ddvnguyen.com/', level: 'tab', pinned: true, kind: 'page', health: 'up', downSince: null, open: { kind: 'tab', slug: 'grafana', url: 'https://grafana.ddvnguyen.com/', hash: '#/services/grafana' } },
+        { slug: 'opencode', name: 'OpenCode', group: 'Agents', url: 'https://opencode.ddvnguyen.com/', level: 'tab', pinned: false, kind: 'page', health: 'down', downSince: '2026-12-31T11:00:00Z', open: { kind: 'tab', slug: 'opencode', url: 'https://opencode.ddvnguyen.com/', hash: '#/services/opencode' } },
+        { slug: 'plannotator', name: 'Plannotator', group: 'MMX', url: 'https://plannotator.ddvnguyen.com/', level: 'panel', pinned: false, kind: 'page', health: 'up', downSince: null, open: { kind: 'panel', panelId: 'plannotator' } },
+        { slug: 'pocket-id', name: 'Pocket ID', group: 'Infra', url: 'https://id.ddvnguyen.com/', level: 'window', pinned: false, kind: 'page', health: 'up', downSince: null, open: { kind: 'window', url: 'https://id.ddvnguyen.com/' } },
+        { slug: 'multica', name: 'Multica', group: 'MOCT', url: 'https://multica.ddvnguyen.com/', level: 'tab', pinned: false, kind: 'page', health: 'up', downSince: null, open: { kind: 'tab', slug: 'multica', url: 'https://multica.ddvnguyen.com/', hash: '#/services/multica' } },
+      ],
+      home: {
+        pinned: ['grafana'],
+        down: [{ slug: 'opencode', downtime: 'down 1h 0m' }],
+        waitingOnOwner: [{ identifier: 'M-750', title: 'code-server', status: 'wait_for_decision' }],
+        mmxAvailable: true,
+      },
+    }
+
+    const windowObject = {
+      __ModuleLoader__: { load(entry: typeof loaded) { loaded = entry } },
+      open(...args: Array<string | undefined>) { openedWindows.push(args); return popup },
+      addEventListener() {},
+      removeEventListener() {},
+    }
+    const sandbox = {
+      window: windowObject,
+      console,
+      location: { hash: '', hostname: 'dsh-z.ddvnguyen.com' },
+      history: { replaceState(_state: unknown, _title: string, url: string) { historyHashes.push(url) } },
+      localStorage: {
+        getItem: (key: string) => storage.get(key) ?? null,
+        setItem: (key: string, value: string) => { storage.set(key, value) },
+      },
+      fetch: async () => ({ ok: true, status: 200, json: async () => catalogPayload }),
+      setTimeout: (fn: () => void, ms: number) => { fakeTimers.push({ fn, ms, kind: 'timeout' }); return fakeTimers.length },
+      clearTimeout: () => {},
+      setInterval: (fn: () => void, ms: number) => { fakeTimers.push({ fn, ms, kind: 'interval' }); return fakeTimers.length },
+      clearInterval: () => {},
+      Promise,
+      Date,
+      Math,
+      JSON,
+      Map,
+      Set,
+      Array,
+      Object,
+      String,
+      Number,
+      Error,
+      RegExp,
+      decodeURIComponent,
+      encodeURIComponent,
+    }
+    vm.runInNewContext(source, sandbox)
+    assert.ok(loaded !== undefined, 'client bundle must call window.__ModuleLoader__.load')
+    assert.equal(loaded.id, '@ddvnguyen/dsh-services')
+    const plugin = loaded.factory((name: string) => {
+      if (name === 'react') return fakeReact
+      throw new Error(`unexpected require ${name}`)
+    })
+    // Values created inside the vm realm have different prototypes, so normalize before deep comparison.
+    const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value))
+    assert.deepEqual(plain(plugin.inject), ['slots', 'layout', 'sidebarRight', 'sidebarRightTabs'])
+
+    const ctx = {
+      effect(callback: () => unknown) { callback(); return () => {} },
+      slots: {
+        inject(_name: string, fn: () => unknown) {
+          const result = fn()
+          if (result !== null && typeof result === 'object' && typeof (result as Iterator<unknown>).next === 'function') {
+            const iterator = result as Iterator<unknown>
+            while (!iterator.next().done) { /* drain generator registrations */ }
+          } else if (typeof result === 'function') result()
+          return () => {}
+        },
+        register(options: Record<string, unknown>, component: unknown) {
+          if (options['name'] === 'sidebar.panellist') registrations.sidebarEntries.push({ options, component })
+          else if (options['name'] === 'main') registrations.main.push({ options, component })
+          else if (options['name'] === 'sidebar.right.pane.tab') registrations.tabBodies.push({ options, component })
+          else if (options['name'] === 'sidebar.right.pane.tab.title') registrations.tabTitles.push({ options, component })
+          else if (options['name'] === 'shell.overlay') registrations.overlays.push({ options, component })
+          return () => {}
+        },
+      },
+      layout: { selectPanel(id: string | null) { selectedPanels.push(id) } },
+      sidebarRight: {
+        mounted: { getSnapshot: () => 's1', subscribe: () => () => {} },
+        openTabs: {
+          getSnapshot: () => liveTabs,
+          subscribe: (listener: () => void) => { tabListeners.push(listener); return () => {} },
+        },
+        openContent(kind: string, content: Record<string, unknown>, options: Record<string, unknown>) {
+          openContentCalls.push({ kind, content, options })
+          liveTabs = [...liveTabs, { kind, contentId: `sidebar://${kind}/content/${String(options['key'])}` }]
+          for (const listener of tabListeners) listener()
+        },
+        hostPanel() { return () => {} },
+      },
+      sidebarRightTabs: { register(definition: Record<string, unknown>) { registrations.tabDefs.push(definition); return () => {} } },
+      shortcuts: { register(command: Record<string, unknown>) { registrations.shortcuts.push(command); return () => {} } },
+      sessions: { list: { getSnapshot: () => ({ byId: { 's-1234': { id: 's-1234', displayTitle: 'Fix services plugin' } } }) } },
+      uiWorkspace: { openSession(id: string) { openedSessions.push(id) } },
+      inject(_names: string[], fn: (scope: unknown) => void) { fn(ctx) },
+    }
+    plugin.apply(ctx)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    await new Promise(resolve => setTimeout(resolve, 0))
+
+    assert.deepEqual(registrations.sidebarEntries.map(item => [item.options['id'], (item.options['label'] as () => string)()]), [
+      [HOME_PANEL_ID, 'Home'],
+      [SERVICES_PANEL_ID, 'Services'],
+    ])
+    assert.deepEqual(registrations.main.map(item => item.options['key']), [HOME_PANEL_ID, SERVICES_PANEL_ID])
+    assert.equal(registrations.tabDefs.length, 1)
+    assert.equal(registrations.tabDefs[0]!['id'], SERVICE_TAB_ID)
+    assert.equal(registrations.tabDefs[0]!['kind'], SERVICE_TAB_KIND)
+    assert.equal(registrations.tabDefs[0]!['keepMounted'], true)
+    assert.equal(registrations.tabBodies[0]!.options['key'], SERVICE_TAB_ID)
+    assert.equal(registrations.tabTitles[0]!.options['key'], SERVICE_TAB_ID)
+    assert.ok(registrations.overlays.some(item => item.options['id'] === 'dsh-services.quick-open'))
+    assert.equal(registrations.shortcuts.length, 1)
+    const shortcut = registrations.shortcuts[0]!
+    assert.equal(shortcut['id'], 'services.quickOpen')
+    // DSH validates every profile at register time: primary+K is session search, Web/Linux rejects the chord.
+    const defaults = shortcut['defaults'] as Record<string, { code: string; modifiers: string[] }>
+    assert.equal(defaults['web:linux'], undefined)
+    for (const value of Object.values(defaults)) assert.deepEqual(plain(value), { code: 'KeyK', modifiers: ['primary', 'shift'] })
+
+    type FakeNode = { type: unknown; props: Record<string, unknown>; children: unknown[] }
+    const textOf = (node: unknown): string => {
+      if (typeof node === 'string' || typeof node === 'number') return String(node)
+      if (Array.isArray(node)) return node.map(textOf).join(' ')
+      if (node !== null && typeof node === 'object' && 'type' in node) {
+        const fake = node as FakeNode
+        const own = fake.children.map(textOf).join(' ')
+        if (typeof fake.type === 'function') return textOf((fake.type as (props: unknown) => unknown)({ ...fake.props, children: fake.children }))
+        return own
+      }
+      return ''
+    }
+    const expand = (node: unknown): unknown => {
+      if (Array.isArray(node)) return node.map(expand)
+      if (node !== null && typeof node === 'object' && 'type' in node) {
+        const fake = node as FakeNode
+        if (typeof fake.type === 'function') return expand((fake.type as (props: unknown) => unknown)({ ...fake.props, children: fake.children }))
+        return { ...fake, children: fake.children.map(expand) }
+      }
+      return node
+    }
+    const findAll = (node: unknown, predicate: (fake: FakeNode) => boolean, found: FakeNode[] = []): FakeNode[] => {
+      if (Array.isArray(node)) { for (const item of node) findAll(item, predicate, found); return found }
+      if (node !== null && typeof node === 'object' && 'type' in node) {
+        const fake = node as FakeNode
+        if (predicate(fake)) found.push(fake)
+        for (const child of fake.children) findAll(child, predicate, found)
+      }
+      return found
+    }
+
+    const homeComponent = registrations.main[0]!.component as () => unknown
+    const homeTree = expand(homeComponent())
+    const homeText = textOf(homeTree)
+    assert.ok(homeText.includes('Pinned'))
+    assert.ok(homeText.includes('Grafana'))
+    assert.ok(homeText.includes('down 1h 0m'))
+    assert.ok(homeText.includes('M-750'))
+    const grafanaButton = findAll(homeTree, node => node.type === 'button' && textOf(node).includes('Grafana'))[0]
+    assert.ok(grafanaButton !== undefined)
+    ;(grafanaButton.props['onClick'] as () => void)()
+    assert.equal(openContentCalls.length, 1)
+    assert.equal(openContentCalls[0]!.kind, SERVICE_TAB_KIND)
+    assert.deepEqual(plain(openContentCalls[0]!.content), { slug: 'grafana', url: 'https://grafana.ddvnguyen.com/', name: 'Grafana' })
+    assert.deepEqual(plain(openContentCalls[0]!.options), { key: 'grafana' })
+    // Open tabs stay persisted for restore-on-reload, and are dropped once closed.
+    const savedSlugs = (): string[] => (JSON.parse(storage.get('dsh.services.openTabs') ?? '[]') as Array<{ slug: string }>).map(item => item.slug)
+    assert.deepEqual(savedSlugs(), ['grafana'])
+    const reopen = liveTabs
+    liveTabs = []
+    for (const listener of tabListeners) listener()
+    assert.deepEqual(savedSlugs(), [])
+    liveTabs = reopen
+
+    const servicesComponent = registrations.main[1]!.component as () => unknown
+    const servicesTree = expand(servicesComponent())
+    assert.ok(textOf(servicesTree).includes('Infra'))
+    const pocketButton = findAll(servicesTree, node => node.type === 'button' && textOf(node).includes('Pocket ID'))[0]
+    assert.ok(pocketButton !== undefined)
+    ;(pocketButton.props['onClick'] as () => void)()
+    assert.equal(openedWindows.at(-1)?.[0], 'https://id.ddvnguyen.com/')
+    const plannotatorButton = findAll(servicesTree, node => node.type === 'button' && textOf(node).includes('Plannotator'))[0]
+    assert.ok(plannotatorButton !== undefined)
+    ;(plannotatorButton.props['onClick'] as () => void)()
+    assert.ok(selectedPanels.includes('plannotator'))
+
+    const tabBody = registrations.tabBodies[0]!.component as (props: Record<string, unknown>) => unknown
+    const tabTree = expand(tabBody({
+      useTabInfo: () => ({
+        tab: { visible: true, title: 'Grafana', navigation: { params: { slug: 'grafana', url: 'https://grafana.ddvnguyen.com/', name: 'Grafana' } } },
+      }),
+    }))
+    const iframe = findAll(tabTree, node => node.type === 'iframe')[0]
+    assert.ok(iframe !== undefined)
+    assert.equal(iframe.props['src'], 'https://grafana.ddvnguyen.com/')
+    assert.ok(historyHashes.includes('#/services/grafana'))
+    const signInButton = findAll(tabTree, node => node.type === 'button' && textOf(node).includes('Sign in'))[0]
+    assert.ok(signInButton !== undefined)
+    const beforeOpen = openedWindows.length
+    ;(signInButton.props['onClick'] as () => void)()
+    assert.equal(openedWindows.length, beforeOpen + 1)
+    assert.equal(openedWindows.at(-1)?.[0], 'https://grafana.ddvnguyen.com/')
+    assert.equal(openedWindows.at(-1)?.[1], 'dsh-services-signin-grafana')
+    assert.ok(openedWindows.at(-1)?.[2]?.includes('popup'))
+
+    const resolveShortcut = shortcut['resolve'] as (context: Record<string, unknown>) => { status: string; run(): void }
+    const resolution = resolveShortcut({ region: 'page', modal: null, target: null })
+    assert.equal(resolution.status, 'handled')
+    resolution.run()
+    const overlay = registrations.overlays.find(item => item.options['id'] === 'dsh-services.quick-open')!.component as (props: Record<string, unknown>) => unknown
+    const overlayTree = expand(overlay({}))
+    assert.ok(findAll(overlayTree, node => node.props['role'] === 'dialog').length === 1)
   }],
 ]
 
