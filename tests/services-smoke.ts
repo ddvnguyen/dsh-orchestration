@@ -539,6 +539,13 @@ const cases: Array<[string, () => void | Promise<void>]> = [
       assert.equal(resolveMmxSource({ multicaConfigPath: join(dir, 'missing.json') }, {}), null)
       const envSource = resolveMmxSource({ multicaConfigPath: join(dir, 'missing.json') }, { DSH_SERVICES_MMX_ITEMS_URL: 'http://mmx.test/issues', DSH_SERVICES_MMX_TOKEN: 'env-token' })
       assert.deepEqual(envSource, { url: 'http://mmx.test/issues', token: 'env-token' })
+      // The Multica CLI token is not sent to a foreign override URL.
+      assert.deepEqual(resolveMmxSource({ multicaConfigPath, mmxItemsUrl: 'http://mmx.test/issues' }, {}), { url: 'http://mmx.test/issues' })
+      // A hung MMX source is aborted instead of blocking the catalog.
+      await assert.rejects(fetchMmxItems('http://mmx.test/hang', (_url, init) => new Promise<Response>((_, reject) => {
+        const keepAlive = setTimeout(() => {}, 5000)
+        init?.signal?.addEventListener('abort', () => { clearTimeout(keepAlive); reject(new Error('aborted')) })
+      }), { timeoutMs: 20 }), /aborted/)
     } finally {
       await new Promise<void>(resolve => server.close(() => resolve()))
       await rm(dir, { recursive: true, force: true })
