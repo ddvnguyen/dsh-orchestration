@@ -22,21 +22,24 @@ Mount from an agent preset patch row instead of `tool-registry-ptc`:
     - id: codemode-lazy-sdk
       name: '@local/dsh-codemode-lazy-sdk'
 
-The Codemode preset at
-/home/ddv/Documents/deepseek-harness/default-workspace/codemode-preset is wired this way.
+The Codemode preset at `customizations/codemode-preset` (this repo) is wired this way.
 
 ## Dependencies (zero npm)
 
 `node_modules/@deepseek-ai/dsh-tool-registry-ptc` is a symlink into the running DSH release
-workspace (`/mnt/workspace/clouds/dsh-x/current/packages/core/tool-registry-ptc`). Node
+workspace (`<dsh-workspace>/current/packages/core/tool-registry-ptc`; lane x example:
+`/mnt/workspace/dsh-x/current/...`). Node
 realpath resolution keeps the whole module graph inside the workspace (per-package
 node_modules) and guarantees the same `PtcToolRegistry` instance as the host. Caveat: a DSH
 release upgrade may drift the API; re-run the smoke test below after upgrades.
 
 ## Install
 
-    plugin_manager install_bundle target=/home/ddv/Documents/deepseek-harness/default-workspace/codemode-lazy-sdk
+    plugin_manager install_bundle target=<dsh-workspace>/local/codemode-lazy-sdk
+    # lane x example: /mnt/workspace/dsh-x/local/codemode-lazy-sdk
 
 ## Smoke test
 
-    node /tmp/lazy-smoke.mjs   # imports the plugin + measures instruction sizes
+From the installed bundle root (the directory holding `node_modules/` and `lib/`):
+
+    node scripts/lazy-smoke.mjs   # imports the plugin, renders sample schemas, compares sizes
