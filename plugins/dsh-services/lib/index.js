@@ -392,7 +392,7 @@ function buildQuickOpenResults(input, data) {
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-var DEFAULT_CATALOG_ENDPOINT = "http://100.108.233.103/api/services";
+var DEFAULT_CATALOG_ENDPOINT = "https://portal.ddvnguyen.com/api/services";
 var CATALOG_ROUTE_PATH = "/api/services/catalog";
 var name = "@ddvnguyen/dsh-services";
 var inject = ["webServer"];

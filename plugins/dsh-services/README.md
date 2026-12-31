@@ -5,7 +5,7 @@ DSH 0.3 plugin that turns the Muximux portal catalog into a native Services surf
 ## Host half (`lib/index.js`)
 
 - `apply(ctx, config)` registers `GET /api/services/catalog` on the DSH web server.
-- The catalog is fetched server-side from `http://100.108.233.103/api/services`
+- The catalog is fetched server-side from `https://portal.ddvnguyen.com/api/services`
   over the tailnet (override with `config.catalogEndpoint` or
   `DSH_SERVICES_CATALOG_URL`). Public DNS returns a Cloudflare Access 302.
 - The last-good copy is cached at `$DSH_HOME/services-catalog.json` (override
