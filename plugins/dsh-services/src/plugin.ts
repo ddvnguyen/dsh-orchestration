@@ -6,5 +6,5 @@
 
 export * from './index.ts'
 export * from './client-model.ts'
-export { apply, fetchMmxItems, inject, name, CATALOG_ROUTE_PATH, DEFAULT_CATALOG_ENDPOINT } from './host.ts'
-export type { HostContext, HostWebServer, ServicesPluginConfig } from './host.ts'
+export { apply, fetchMmxItems, inject, name, resolveMmxSource, CATALOG_ROUTE_PATH, DEFAULT_CATALOG_ENDPOINT } from './host.ts'
+export type { HostContext, HostWebServer, MmxSource, ServicesPluginConfig } from './host.ts'

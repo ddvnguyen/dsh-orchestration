@@ -35,6 +35,8 @@ window.__ModuleLoader__.load({
     const PORT_HOST_FALLBACK = '100.127.245.31'
     const CONTENT_PREFIX = `sidebar://${SERVICE_TAB_KIND}/content/`
     const QUICK_OPEN_SHORTCUT = 'services.quickOpen'
+    // Multica web route: /{workspaceSlug}/issues/{identifier} (multica-x apps/web).
+    const MULTICA_WORKSPACE_SLUG = 'moct'
 
     const COLORS = {
       border: 'var(--dsw-alias-border-l2, rgba(127,127,127,0.3))',
@@ -331,11 +333,23 @@ window.__ModuleLoader__.load({
           const data = catalogStore.getSnapshot().data
           const entries = data && Array.isArray(data.entries) ? data.entries : []
           const multica = entries.find(entry => entry.slug === 'multica') || entries.find(entry => entry.slug === 'multica-z')
-          if (multica) {
-            openService(multica)
-          } else {
+          if (!multica || !multica.url) {
             notify(`${identifier}: Multica service is not in the catalog`)
+            return
           }
+          const waiting = data && data.home && Array.isArray(data.home.waitingOnOwner) ? data.home.waitingOnOwner : []
+          const item = waiting.find(row => row.identifier === identifier)
+          const base = String(multica.url).replace(/\/+$/, '')
+          const issueUrl = `${base}/${MULTICA_WORKSPACE_SLUG}/issues/${encodeURIComponent(identifier)}`
+          openService({
+            slug: `multica-issue:${identifier}`,
+            url: issueUrl,
+            name: item && item.title ? `${identifier} · ${item.title}` : identifier,
+            group: 'MOCT',
+            level: 'tab',
+            health: 'up',
+            downSince: null,
+          })
         }
 
         function openSession(sessionId) {
