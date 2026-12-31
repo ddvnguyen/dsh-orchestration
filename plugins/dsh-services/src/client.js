@@ -742,12 +742,6 @@ window.__ModuleLoader__.load({
           keepMounted: true,
           priority: 'extension',
           title: () => 'Service',
-          guide: [{
-            id: 'services',
-            order: 40,
-            title: () => 'Services',
-            description: () => 'Open a catalog service in a live tab',
-          }],
         }), 'dsh-services: service tab type')
 
         ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
@@ -781,13 +775,13 @@ window.__ModuleLoader__.load({
             id: QUICK_OPEN_SHORTCUT,
             label: () => 'Quick open services, issues, sessions, :port',
             aliases: ['services', 'quick open', 'go to'],
+            // primary+K belongs to DSH session search; Web on Linux rejects this chord.
             defaults: {
-              'desktop:macos': { code: 'KeyK', modifiers: ['primary'] },
-              'desktop:windows': { code: 'KeyK', modifiers: ['primary'] },
-              'desktop:linux': { code: 'KeyK', modifiers: ['primary'] },
+              'desktop:macos': { code: 'KeyK', modifiers: ['primary', 'shift'] },
+              'desktop:windows': { code: 'KeyK', modifiers: ['primary', 'shift'] },
+              'desktop:linux': { code: 'KeyK', modifiers: ['primary', 'shift'] },
               'web:macos': { code: 'KeyK', modifiers: ['primary', 'shift'] },
               'web:windows': { code: 'KeyK', modifiers: ['primary', 'shift'] },
-              'web:linux': { code: 'KeyK', modifiers: ['primary', 'shift'] },
             },
             regions: ['page', 'editable', 'terminal'],
             modals: [],
@@ -809,9 +803,12 @@ window.__ModuleLoader__.load({
           const unsubscribeCatalog = catalogStore.subscribe(() => { tryRestore() })
           let unsubscribeMounted = () => {}
           try { unsubscribeMounted = ctx.sidebarRight.mounted.subscribe(() => { tryRestore() }) } catch (_noMounted) { /* ignore */ }
-          const unsubscribeTabs = ctx.sidebarRight.openTabs.subscribe((tabs) => {
+          const unsubscribeTabs = ctx.sidebarRight.openTabs.subscribe(() => {
+            // ObservableSnapshot listeners take no arguments; read the snapshot.
+            // Until restore runs, storage is the only record of the tabs to reopen.
+            if (!restored) return
             const live = new Set()
-            for (const tab of tabs || []) {
+            for (const tab of ctx.sidebarRight.openTabs.getSnapshot()) {
               if (tab.kind === SERVICE_TAB_KIND && typeof tab.contentId === 'string' && tab.contentId.startsWith(CONTENT_PREFIX)) {
                 try { live.add(decodeURIComponent(tab.contentId.slice(CONTENT_PREFIX.length))) } catch (_bad) { /* ignore */ }
               }

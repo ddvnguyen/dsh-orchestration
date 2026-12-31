@@ -22,7 +22,7 @@ DSH 0.3 plugin that turns the Muximux portal catalog into a native Services surf
   keep-mounted live iframe in the right sidebar (`dsh-service` tab kind, no
   address bar, deep link `#/services/<slug>`, restored on reload), `window`
   opens a normal browser window (Pocket ID and Approval Gate always).
-- **Quick open**: `Ctrl/Cmd+K` (web: `Ctrl/Cmd+Shift+K`) searches services,
+- **Quick open**: `Ctrl/Cmd+Shift+K` (no default on Web/Linux; bind it in shortcut settings) searches services,
   MMX issues (`M-750`), sessions and `:port` (opens a new browser window to
   `http://<host>:<port>` to avoid mixed-content iframe failures).
 - **Cloudflare Access**: every service tab carries an always-available

@@ -512,6 +512,8 @@ const cases: Array<[string, () => void | Promise<void>]> = [
       overlays: [] as Array<{ options: Record<string, unknown>; component: unknown }>,
       shortcuts: [] as Array<Record<string, unknown>>,
     }
+    let liveTabs: Array<{ kind: string; contentId: string }> = []
+    const tabListeners: Array<() => void> = []
     const openContentCalls: Array<{ kind: string; content: Record<string, unknown>; options: Record<string, unknown> }> = []
     const selectedPanels: Array<string | null> = []
     const openedWindows: Array<Array<string | undefined>> = []
@@ -625,9 +627,14 @@ const cases: Array<[string, () => void | Promise<void>]> = [
       layout: { selectPanel(id: string | null) { selectedPanels.push(id) } },
       sidebarRight: {
         mounted: { getSnapshot: () => 's1', subscribe: () => () => {} },
-        openTabs: { getSnapshot: () => [], subscribe: () => () => {} },
+        openTabs: {
+          getSnapshot: () => liveTabs,
+          subscribe: (listener: () => void) => { tabListeners.push(listener); return () => {} },
+        },
         openContent(kind: string, content: Record<string, unknown>, options: Record<string, unknown>) {
           openContentCalls.push({ kind, content, options })
+          liveTabs = [...liveTabs, { kind, contentId: `sidebar://${kind}/content/${String(options['key'])}` }]
+          for (const listener of tabListeners) listener()
         },
         hostPanel() { return () => {} },
       },
@@ -656,8 +663,10 @@ const cases: Array<[string, () => void | Promise<void>]> = [
     assert.equal(registrations.shortcuts.length, 1)
     const shortcut = registrations.shortcuts[0]!
     assert.equal(shortcut['id'], 'services.quickOpen')
-    assert.equal((shortcut['defaults'] as Record<string, { code: string }>)['web:linux']!.code, 'KeyK')
-    assert.equal((shortcut['defaults'] as Record<string, { code: string }>)['desktop:macos']!.code, 'KeyK')
+    // DSH validates every profile at register time: primary+K is session search, Web/Linux rejects the chord.
+    const defaults = shortcut['defaults'] as Record<string, { code: string; modifiers: string[] }>
+    assert.equal(defaults['web:linux'], undefined)
+    for (const value of Object.values(defaults)) assert.deepEqual(plain(value), { code: 'KeyK', modifiers: ['primary', 'shift'] })
 
     type FakeNode = { type: unknown; props: Record<string, unknown>; children: unknown[] }
     const textOf = (node: unknown): string => {
@@ -704,6 +713,14 @@ const cases: Array<[string, () => void | Promise<void>]> = [
     assert.equal(openContentCalls[0]!.kind, SERVICE_TAB_KIND)
     assert.deepEqual(plain(openContentCalls[0]!.content), { slug: 'grafana', url: 'https://grafana.ddvnguyen.com/', name: 'Grafana' })
     assert.deepEqual(plain(openContentCalls[0]!.options), { key: 'grafana' })
+    // Open tabs stay persisted for restore-on-reload, and are dropped once closed.
+    const savedSlugs = (): string[] => (JSON.parse(storage.get('dsh.services.openTabs') ?? '[]') as Array<{ slug: string }>).map(item => item.slug)
+    assert.deepEqual(savedSlugs(), ['grafana'])
+    const reopen = liveTabs
+    liveTabs = []
+    for (const listener of tabListeners) listener()
+    assert.deepEqual(savedSlugs(), [])
+    liveTabs = reopen
 
     const servicesComponent = registrations.main[1]!.component as () => unknown
     const servicesTree = expand(servicesComponent())
