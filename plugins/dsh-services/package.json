@@ -1,17 +1,43 @@
 {
   "name": "@ddvnguyen/dsh-services",
   "version": "0.1.0",
-  "description": "DSH Services plugin core: Muximux /api/services catalog client with last-good cache, Home model, native open levels, quick-open parsing and Cloudflare Access sign-in detection",
+  "description": "DSH Services plugin: tailnet catalog client with last-good cache, Home start page, Services sidebar grouped by catalog group, 3-level native opening with live service tabs, unified quick-open shortcut and Cloudflare Access Sign in popup",
   "type": "module",
-  "main": "src/index.ts",
-  "types": "src/index.ts",
+  "main": "lib/index.js",
+  "types": "src/plugin.ts",
   "exports": {
-    ".": "./src/index.ts",
+    ".": {
+      "types": "./src/plugin.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": "./lib/client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
     "./src/*": "./src/*",
     "./package.json": "./package.json"
   },
   "files": [
-    "src"
+    "lib",
+    "cordis.patch.yml",
+    "README.md"
   ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-client-shortcuts",
+        "@deepseek-ai/dsh-client-ui-session"
+      ],
+      "platform": "web"
+    }
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "tsx ../../tests/services-smoke.ts"
+  },
   "license": "MIT"
 }
