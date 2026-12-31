@@ -6,6 +6,7 @@
  * @module @ddvnguyen/dsh-services/host
  */
 
+import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { MmxWaitingItem } from './home.ts'
@@ -24,6 +25,10 @@ export interface ServicesPluginConfig {
   timeoutMs?: number
   /** Optional JSON endpoint returning MMX items waiting on the Owner. */
   mmxItemsUrl?: string
+  /** Bearer token sent to `mmxItemsUrl` (defaults to env or the Multica CLI config). */
+  mmxToken?: string
+  /** Multica CLI config (`~/.multica/config.json`) used to derive the MMX items source. */
+  multicaConfigPath?: string
 }
 
 export interface HostWebServer {
@@ -47,16 +52,71 @@ function defaultCachePath(): string {
   return join(home, 'services-catalog.json')
 }
 
-/** Fetch MMX items waiting on the Owner from a JSON endpoint; accepts an array or `{ items }`. */
-export async function fetchMmxItems(url: string, fetchImpl: typeof fetch = fetch): Promise<MmxWaitingItem[]> {
-  const response = await fetchImpl(url, { headers: { accept: 'application/json' } })
+function readMulticaCliConfig(configPath: string | undefined): { serverUrl?: string; workspaceId?: string; token?: string } {
+  const path = configPath ?? process.env['MULTICA_CONFIG_PATH'] ?? join(homedir(), '.multica', 'config.json')
+  try {
+    const raw = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
+    return {
+      ...(typeof raw['server_url'] === 'string' ? { serverUrl: raw['server_url'] } : {}),
+      ...(typeof raw['workspace_id'] === 'string' ? { workspaceId: raw['workspace_id'] } : {}),
+      ...(typeof raw['token'] === 'string' ? { token: raw['token'] } : {}),
+    }
+  } catch {
+    return {}
+  }
+}
+
+export interface MmxSource {
+  url: string
+  token?: string
+}
+
+/**
+ * Resolve the MMX "Waiting on Owner" source. Uses `config.mmxItemsUrl` /
+ * `DSH_SERVICES_MMX_ITEMS_URL` when set; otherwise derives the Multica issues
+ * API URL (`status=wait_for_decision`) from the Multica CLI config. The token
+ * comes from `config.mmxToken`, `DSH_SERVICES_MMX_TOKEN`, the Multica CLI
+ * config, or `MULTICA_TOKEN`, and is sent as `Authorization: Bearer`.
+ */
+export function resolveMmxSource(
+  config: ServicesPluginConfig = {},
+  env: Record<string, string | undefined> = process.env,
+): MmxSource | null {
+  const cli = readMulticaCliConfig(config.multicaConfigPath)
+  const explicitUrl = config.mmxItemsUrl ?? env['DSH_SERVICES_MMX_ITEMS_URL']
+  const token = config.mmxToken ?? env['DSH_SERVICES_MMX_TOKEN'] ?? cli.token ?? env['MULTICA_TOKEN']
+  let url = explicitUrl
+  if ((url === undefined || url === '') && cli.serverUrl !== undefined && cli.workspaceId !== undefined) {
+    const base = cli.serverUrl.replace(/\/+$/, '')
+    url = `${base}/api/issues?workspace_id=${encodeURIComponent(cli.workspaceId)}&status=wait_for_decision&limit=50`
+  }
+  if (url === undefined || url === '') return null
+  return token === undefined || token === '' ? { url } : { url, token }
+}
+
+/**
+ * Fetch MMX items waiting on the Owner from a JSON endpoint; accepts an array,
+ * `{ items }` or Multica's `{ issues }` list response. Sends the bearer token
+ * when one is configured.
+ */
+export async function fetchMmxItems(
+  url: string,
+  fetchImpl: typeof fetch = fetch,
+  options: { token?: string } = {},
+): Promise<MmxWaitingItem[]> {
+  const headers: Record<string, string> = { accept: 'application/json' }
+  if (options.token !== undefined && options.token !== '') headers['authorization'] = `Bearer ${options.token}`
+  const response = await fetchImpl(url, { headers })
   if (!response.ok) throw new Error(`GET ${url} returned HTTP ${response.status}`)
   const payload: unknown = await response.json()
+  const envelope = typeof payload === 'object' && payload !== null ? payload as { items?: unknown; issues?: unknown } : null
   const rows: unknown[] = Array.isArray(payload)
     ? payload
-    : typeof payload === 'object' && payload !== null && Array.isArray((payload as { items?: unknown }).items)
-      ? (payload as { items: unknown[] }).items
-      : []
+    : envelope !== null && Array.isArray(envelope.items)
+      ? envelope.items
+      : envelope !== null && Array.isArray(envelope.issues)
+        ? envelope.issues
+        : []
   const items: MmxWaitingItem[] = []
   for (const row of rows) {
     if (typeof row !== 'object' || row === null) continue
@@ -74,11 +134,14 @@ export async function fetchMmxItems(url: string, fetchImpl: typeof fetch = fetch
 /** Register the services catalog route on the DSH web server. */
 export function apply(ctx: HostContext, config: ServicesPluginConfig = {}): void {
   const endpoint = config.catalogEndpoint ?? process.env['DSH_SERVICES_CATALOG_URL'] ?? DEFAULT_CATALOG_ENDPOINT
+  const mmx = resolveMmxSource(config)
   const handler = createServicesHandler({
     endpoint,
     cachePath: config.cachePath ?? defaultCachePath(),
     ...(config.timeoutMs === undefined ? {} : { timeoutMs: config.timeoutMs }),
-    ...(config.mmxItemsUrl === undefined ? {} : { mmxItems: () => fetchMmxItems(config.mmxItemsUrl as string) }),
+    ...(mmx === null ? {} : {
+      mmxItems: () => fetchMmxItems(mmx.url, fetch, mmx.token === undefined ? {} : { token: mmx.token }),
+    }),
   })
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',

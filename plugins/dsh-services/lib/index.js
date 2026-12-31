@@ -389,6 +389,7 @@ function buildQuickOpenResults(input, data) {
 }
 
 // plugins/dsh-services/src/host.ts
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 var DEFAULT_CATALOG_ENDPOINT = "http://100.108.233.103/api/services";
@@ -399,11 +400,39 @@ function defaultCachePath() {
   const home = process.env["DSH_HOME"] ?? join(homedir(), ".dsh");
   return join(home, "services-catalog.json");
 }
-async function fetchMmxItems(url, fetchImpl = fetch) {
-  const response = await fetchImpl(url, { headers: { accept: "application/json" } });
+function readMulticaCliConfig(configPath) {
+  const path = configPath ?? process.env["MULTICA_CONFIG_PATH"] ?? join(homedir(), ".multica", "config.json");
+  try {
+    const raw = JSON.parse(readFileSync(path, "utf8"));
+    return {
+      ...typeof raw["server_url"] === "string" ? { serverUrl: raw["server_url"] } : {},
+      ...typeof raw["workspace_id"] === "string" ? { workspaceId: raw["workspace_id"] } : {},
+      ...typeof raw["token"] === "string" ? { token: raw["token"] } : {}
+    };
+  } catch {
+    return {};
+  }
+}
+function resolveMmxSource(config = {}, env = process.env) {
+  const cli = readMulticaCliConfig(config.multicaConfigPath);
+  const explicitUrl = config.mmxItemsUrl ?? env["DSH_SERVICES_MMX_ITEMS_URL"];
+  const token = config.mmxToken ?? env["DSH_SERVICES_MMX_TOKEN"] ?? cli.token ?? env["MULTICA_TOKEN"];
+  let url = explicitUrl;
+  if ((url === void 0 || url === "") && cli.serverUrl !== void 0 && cli.workspaceId !== void 0) {
+    const base = cli.serverUrl.replace(/\/+$/, "");
+    url = `${base}/api/issues?workspace_id=${encodeURIComponent(cli.workspaceId)}&status=wait_for_decision&limit=50`;
+  }
+  if (url === void 0 || url === "") return null;
+  return token === void 0 || token === "" ? { url } : { url, token };
+}
+async function fetchMmxItems(url, fetchImpl = fetch, options = {}) {
+  const headers = { accept: "application/json" };
+  if (options.token !== void 0 && options.token !== "") headers["authorization"] = `Bearer ${options.token}`;
+  const response = await fetchImpl(url, { headers });
   if (!response.ok) throw new Error(`GET ${url} returned HTTP ${response.status}`);
   const payload = await response.json();
-  const rows = Array.isArray(payload) ? payload : typeof payload === "object" && payload !== null && Array.isArray(payload.items) ? payload.items : [];
+  const envelope = typeof payload === "object" && payload !== null ? payload : null;
+  const rows = Array.isArray(payload) ? payload : envelope !== null && Array.isArray(envelope.items) ? envelope.items : envelope !== null && Array.isArray(envelope.issues) ? envelope.issues : [];
   const items = [];
   for (const row of rows) {
     if (typeof row !== "object" || row === null) continue;
@@ -419,11 +448,14 @@ async function fetchMmxItems(url, fetchImpl = fetch) {
 }
 function apply(ctx, config = {}) {
   const endpoint = config.catalogEndpoint ?? process.env["DSH_SERVICES_CATALOG_URL"] ?? DEFAULT_CATALOG_ENDPOINT;
+  const mmx = resolveMmxSource(config);
   const handler = createServicesHandler({
     endpoint,
     cachePath: config.cachePath ?? defaultCachePath(),
     ...config.timeoutMs === void 0 ? {} : { timeoutMs: config.timeoutMs },
-    ...config.mmxItemsUrl === void 0 ? {} : { mmxItems: () => fetchMmxItems(config.mmxItemsUrl) }
+    ...mmx === null ? {} : {
+      mmxItems: () => fetchMmxItems(mmx.url, fetch, mmx.token === void 0 ? {} : { token: mmx.token })
+    }
   });
   ctx.effect(() => ctx.webServer.register({
     kind: "exact",
@@ -466,6 +498,7 @@ export {
   portUrl,
   readCatalogCache,
   resolveCatalog,
+  resolveMmxSource,
   resolveOpen,
   serializeOpenServiceTabs,
   serviceDeepLink,

@@ -11,7 +11,13 @@ DSH 0.3 plugin that turns the Muximux portal catalog into a native Services surf
 - The last-good copy is cached at `$DSH_HOME/services-catalog.json` (override
   with `config.cachePath`). When the portal is unreachable the handler serves
   the cache with a `server-01 is down` banner.
-- Optional `config.mmxItemsUrl` feeds the Home "Waiting on Owner" list.
+- Home "Waiting on Owner" comes from the Multica issues API
+  (`GET {server_url}/api/issues?workspace_id=…&status=wait_for_decision`).
+  `resolveMmxSource()` derives the URL and bearer token from
+  `~/.multica/config.json` (or `MULTICA_CONFIG_PATH`); override with
+  `config.mmxItemsUrl` / `DSH_SERVICES_MMX_ITEMS_URL` and `config.mmxToken` /
+  `DSH_SERVICES_MMX_TOKEN` / `MULTICA_TOKEN`. The DSH host needs a Multica
+  token to read this list.
 
 ## Client half (`lib/client.js`)
 
@@ -23,7 +29,8 @@ DSH 0.3 plugin that turns the Muximux portal catalog into a native Services surf
   address bar, deep link `#/services/<slug>`, restored on reload), `window`
   opens a normal browser window (Pocket ID and Approval Gate always).
 - **Quick open**: `Ctrl/Cmd+Shift+K` (no default on Web/Linux; bind it in shortcut settings) searches services,
-  MMX issues (`M-750`), sessions and `:port` (opens a new browser window to
+  MMX issues (`M-750` opens `/{workspaceSlug}/issues/M-750` in a live tab),
+  sessions and `:port` (opens a new browser window to
   `http://<host>:<port>` to avoid mixed-content iframe failures).
 - **Cloudflare Access**: every service tab carries an always-available
   **Sign in** button that opens the service in a popup and reloads the iframe

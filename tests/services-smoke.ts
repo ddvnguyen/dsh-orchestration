@@ -48,6 +48,7 @@ import {
   CATALOG_ROUTE_PATH,
   DEFAULT_CATALOG_ENDPOINT,
   fetchMmxItems,
+  resolveMmxSource,
   type HostContext,
 } from '../plugins/dsh-services/src/host.ts'
 
@@ -450,13 +451,31 @@ const cases: Array<[string, () => void | Promise<void>]> = [
 
   ['host plugin: registers GET /api/services/catalog and serves the live catalog', async () => {
     const dir = await mkdtemp(join(process.env['TMPDIR'] ?? process.cwd(), 'dsh-services-host-'))
-    const server = createServer((_req, res) => {
+    const issueRequests: Array<{ url: string | undefined; authorization: string | null }> = []
+    const server = createServer((req, res) => {
+      if (req.url?.startsWith('/api/issues')) {
+        issueRequests.push({ url: req.url, authorization: req.headers['authorization'] ?? null })
+        if (req.headers['authorization'] !== 'Bearer test-token') {
+          res.writeHead(401, { 'content-type': 'application/json' })
+          res.end(JSON.stringify({ error: 'missing authorization' }))
+          return
+        }
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ issues: [{ identifier: 'M-750', title: 'code-server', status: 'wait_for_decision' }, { bad: true }] }))
+        return
+      }
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(JSON.stringify({ services: [{ slug: 'grafana', name: 'Grafana', url: 'https://grafana.ddvnguyen.com/', pinned: true, live: true, checked_at: '2026-12-31T11:59:00Z' }] }))
     })
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
     try {
       const port = (server.address() as AddressInfo).port
+      const multicaConfigPath = join(dir, 'multica-config.json')
+      await writeFile(multicaConfigPath, JSON.stringify({
+        server_url: `http://127.0.0.1:${port}`,
+        workspace_id: '98a1c260-dc0a-469d-8f4f-27c35c5a56cb',
+        token: 'test-token',
+      }))
       const routes: Array<{ kind: string; path: string; resource: (request: Request) => Promise<Response> }> = []
       const labels: string[] = []
       const ctx: HostContext = {
@@ -475,6 +494,7 @@ const cases: Array<[string, () => void | Promise<void>]> = [
       applyHost(ctx, {
         catalogEndpoint: `http://127.0.0.1:${port}/api/services`,
         cachePath: join(dir, 'catalog.json'),
+        multicaConfigPath,
       })
       assert.equal(DEFAULT_CATALOG_ENDPOINT, 'http://100.108.233.103/api/services')
       assert.equal(routes.length, 1)
@@ -485,16 +505,40 @@ const cases: Array<[string, () => void | Promise<void>]> = [
 
       const response = await routes[0]!.resource(new Request('http://dsh.test/api/services/catalog'))
       assert.equal(response.status, 200)
-      const body = await response.json() as { source: string; entries: Array<{ slug: string; open: { kind: string } }>; home: { pinned: string[] } }
+      const body = await response.json() as {
+        source: string
+        entries: Array<{ slug: string; open: { kind: string } }>
+        home: { pinned: string[]; waitingOnOwner: Array<{ identifier: string }>; mmxAvailable: boolean }
+      }
       assert.equal(body.source, 'live')
       assert.deepEqual(body.entries.map(e => [e.slug, e.open.kind]), [['grafana', 'tab']])
       assert.deepEqual(body.home.pinned, ['grafana'])
+      assert.deepEqual(body.home.waitingOnOwner.map(item => item.identifier), ['M-750'])
+      assert.equal(body.home.mmxAvailable, true)
+      assert.equal(issueRequests.length, 1)
+      assert.equal(issueRequests[0]!.authorization, 'Bearer test-token')
+      assert.ok(issueRequests[0]!.url?.includes('status=wait_for_decision'))
 
       const bad = await routes[0]!.resource(new Request('http://dsh.test/api/services/catalog', { method: 'POST' }))
       assert.equal(bad.status, 405)
 
       const mmx = await fetchMmxItems(`http://127.0.0.1:${port}/api/services`, async () => new Response(JSON.stringify({ items: [{ identifier: 'M-750', title: 'code-server', status: 'wait_for_decision' }, { bad: true }] }), { status: 200 }))
       assert.deepEqual(mmx, [{ identifier: 'M-750', title: 'code-server', status: 'wait_for_decision' }])
+
+      let seenAuth: string | undefined
+      const authed = await fetchMmxItems('http://mmx.test/issues', async (_url, init) => {
+        seenAuth = (init?.headers as Record<string, string> | undefined)?.['authorization']
+        return new Response(JSON.stringify({ issues: [{ identifier: 'M-1', title: 'x', status: 'wait_for_decision' }] }), { status: 200 })
+      }, { token: 'tok' })
+      assert.equal(seenAuth, 'Bearer tok')
+      assert.deepEqual(authed, [{ identifier: 'M-1', title: 'x', status: 'wait_for_decision' }])
+
+      const source = resolveMmxSource({ multicaConfigPath }, {})
+      assert.ok(source?.url.startsWith(`http://127.0.0.1:${port}/api/issues?workspace_id=`))
+      assert.equal(source?.token, 'test-token')
+      assert.equal(resolveMmxSource({ multicaConfigPath: join(dir, 'missing.json') }, {}), null)
+      const envSource = resolveMmxSource({ multicaConfigPath: join(dir, 'missing.json') }, { DSH_SERVICES_MMX_ITEMS_URL: 'http://mmx.test/issues', DSH_SERVICES_MMX_TOKEN: 'env-token' })
+      assert.deepEqual(envSource, { url: 'http://mmx.test/issues', token: 'env-token' })
     } finally {
       await new Promise<void>(resolve => server.close(() => resolve()))
       await rm(dir, { recursive: true, force: true })
@@ -721,6 +765,18 @@ const cases: Array<[string, () => void | Promise<void>]> = [
     for (const listener of tabListeners) listener()
     assert.deepEqual(savedSlugs(), [])
     liveTabs = reopen
+    // M-750 opens that issue in Multica (/{workspaceSlug}/issues/{identifier}), not the Multica home.
+    const issueButton = findAll(homeTree, node => node.type === 'button' && textOf(node).includes('M-750'))[0]
+    assert.ok(issueButton !== undefined)
+    ;(issueButton.props['onClick'] as () => void)()
+    assert.equal(openContentCalls.length, 2)
+    assert.equal(openContentCalls[1]!.kind, SERVICE_TAB_KIND)
+    assert.deepEqual(plain(openContentCalls[1]!.content), {
+      slug: 'multica-issue:M-750',
+      url: 'https://multica.ddvnguyen.com/moct/issues/M-750',
+      name: 'M-750 · code-server',
+    })
+    assert.deepEqual(plain(openContentCalls[1]!.options), { key: 'multica-issue:M-750' })
 
     const servicesComponent = registrations.main[1]!.component as () => unknown
     const servicesTree = expand(servicesComponent())
