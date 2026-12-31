@@ -49,6 +49,21 @@ jobs:
       - name: Checkout control plane (this repo)
         uses: actions/checkout@v4
 
+      - name: Validate workflow inputs
+        run: |
+          set -euo pipefail
+          case "$LANE" in
+            z|x) ;;
+            *)
+              echo "Invalid lane: $LANE (expected 'z' or 'x')" >&2
+              exit 1
+              ;;
+          esac
+          if [[ ! "$UPSTREAM_TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || [[ "$UPSTREAM_TAG" == *".."* ]]; then
+            echo "Invalid upstream_tag: $UPSTREAM_TAG" >&2
+            exit 1
+          fi
+
       - name: Prepare workspace disk
         run: |
           set -euo pipefail
@@ -89,9 +104,9 @@ jobs:
       - name: Reconcile profile (dry-run aware)
         run: |
           set -euo pipefail
-          PROFILE_DIR="$CLOUDS_ROOT/dsh-${{ inputs.lane }}/data/home/profiles/web"
+          PROFILE_DIR="$CLOUDS_ROOT/dsh-$LANE/data/home/profiles/web"
           MANIFEST="manifests/baseline-plugins.json"
-          DSH_VERSION="${{ inputs.upstream_tag }}"
+          DSH_VERSION="$UPSTREAM_TAG"
           if [ ! -d "$PROFILE_DIR" ]; then
             echo "Profile dir $PROFILE_DIR not found; creating scratch profile under $TMPDIR for dry-run"
             PROFILE_DIR="$TMPDIR/scratch-profile"
@@ -99,13 +114,18 @@ jobs:
             echo '{"name":"scratch","dependencies":{},"dsh":{"profile":{"bundles":[]}}}' > "$PROFILE_DIR/package.json"
             echo 'packages:\n  - .' > "$PROFILE_DIR/pnpm-workspace.yaml"
           fi
+          RECONCILE_ARGS=(
+            --profile "$PROFILE_DIR"
+            --version "$DSH_VERSION"
+            --manifest "$MANIFEST"
+            --lane "$LANE"
+          )
+          if [ "$DRY_RUN" = "1" ]; then
+            RECONCILE_ARGS+=(--dry-run)
+          fi
           npx --yes tsx \
             scripts/profile-reconciler.ts \
-            --profile "$PROFILE_DIR" \
-            --version "$DSH_VERSION" \
-            --manifest "$MANIFEST" \
-            --lane "${{ inputs.lane }}" \
-            ${DRY_RUN:+--dry-run}
+            "${RECONCILE_ARGS[@]}"
 
       - name: Deprecation note for moct dsh-lane-deploy.yml
         run: |
