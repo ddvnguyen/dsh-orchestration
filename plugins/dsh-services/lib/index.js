@@ -413,22 +413,31 @@ function readMulticaCliConfig(configPath) {
     return {};
   }
 }
+function sameOrigin(a, b) {
+  try {
+    return new URL(a).origin === new URL(b).origin;
+  } catch {
+    return false;
+  }
+}
 function resolveMmxSource(config = {}, env = process.env) {
   const cli = readMulticaCliConfig(config.multicaConfigPath);
   const explicitUrl = config.mmxItemsUrl ?? env["DSH_SERVICES_MMX_ITEMS_URL"];
-  const token = config.mmxToken ?? env["DSH_SERVICES_MMX_TOKEN"] ?? cli.token ?? env["MULTICA_TOKEN"];
   let url = explicitUrl;
   if ((url === void 0 || url === "") && cli.serverUrl !== void 0 && cli.workspaceId !== void 0) {
     const base = cli.serverUrl.replace(/\/+$/, "");
     url = `${base}/api/issues?workspace_id=${encodeURIComponent(cli.workspaceId)}&status=wait_for_decision&limit=50`;
   }
   if (url === void 0 || url === "") return null;
+  const multicaToken = cli.serverUrl === void 0 || sameOrigin(url, cli.serverUrl) ? cli.token ?? env["MULTICA_TOKEN"] : void 0;
+  const token = config.mmxToken ?? env["DSH_SERVICES_MMX_TOKEN"] ?? multicaToken;
   return token === void 0 || token === "" ? { url } : { url, token };
 }
 async function fetchMmxItems(url, fetchImpl = fetch, options = {}) {
   const headers = { accept: "application/json" };
   if (options.token !== void 0 && options.token !== "") headers["authorization"] = `Bearer ${options.token}`;
-  const response = await fetchImpl(url, { headers });
+  const signal = AbortSignal.timeout(options.timeoutMs ?? DEFAULT_CATALOG_TIMEOUT_MS);
+  const response = await fetchImpl(url, { headers, signal });
   if (!response.ok) throw new Error(`GET ${url} returned HTTP ${response.status}`);
   const payload = await response.json();
   const envelope = typeof payload === "object" && payload !== null ? payload : null;
@@ -454,7 +463,10 @@ function apply(ctx, config = {}) {
     cachePath: config.cachePath ?? defaultCachePath(),
     ...config.timeoutMs === void 0 ? {} : { timeoutMs: config.timeoutMs },
     ...mmx === null ? {} : {
-      mmxItems: () => fetchMmxItems(mmx.url, fetch, mmx.token === void 0 ? {} : { token: mmx.token })
+      mmxItems: () => fetchMmxItems(mmx.url, fetch, {
+        ...mmx.token === void 0 ? {} : { token: mmx.token },
+        ...config.timeoutMs === void 0 ? {} : { timeoutMs: config.timeoutMs }
+      })
     }
   });
   ctx.effect(() => ctx.webServer.register({

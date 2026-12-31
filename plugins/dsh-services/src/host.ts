@@ -9,6 +9,7 @@
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { DEFAULT_CATALOG_TIMEOUT_MS } from './catalog.ts'
 import type { MmxWaitingItem } from './home.ts'
 import { createServicesHandler } from './server.ts'
 
@@ -66,6 +67,14 @@ function readMulticaCliConfig(configPath: string | undefined): { serverUrl?: str
   }
 }
 
+function sameOrigin(a: string, b: string): boolean {
+  try {
+    return new URL(a).origin === new URL(b).origin
+  } catch {
+    return false
+  }
+}
+
 export interface MmxSource {
   url: string
   token?: string
@@ -84,13 +93,17 @@ export function resolveMmxSource(
 ): MmxSource | null {
   const cli = readMulticaCliConfig(config.multicaConfigPath)
   const explicitUrl = config.mmxItemsUrl ?? env['DSH_SERVICES_MMX_ITEMS_URL']
-  const token = config.mmxToken ?? env['DSH_SERVICES_MMX_TOKEN'] ?? cli.token ?? env['MULTICA_TOKEN']
   let url = explicitUrl
   if ((url === undefined || url === '') && cli.serverUrl !== undefined && cli.workspaceId !== undefined) {
     const base = cli.serverUrl.replace(/\/+$/, '')
     url = `${base}/api/issues?workspace_id=${encodeURIComponent(cli.workspaceId)}&status=wait_for_decision&limit=50`
   }
   if (url === undefined || url === '') return null
+  // Multica credentials only go to the configured Multica server, never to another override URL.
+  const multicaToken = cli.serverUrl === undefined || sameOrigin(url, cli.serverUrl)
+    ? cli.token ?? env['MULTICA_TOKEN']
+    : undefined
+  const token = config.mmxToken ?? env['DSH_SERVICES_MMX_TOKEN'] ?? multicaToken
   return token === undefined || token === '' ? { url } : { url, token }
 }
 
@@ -102,11 +115,13 @@ export function resolveMmxSource(
 export async function fetchMmxItems(
   url: string,
   fetchImpl: typeof fetch = fetch,
-  options: { token?: string } = {},
+  options: { token?: string; timeoutMs?: number } = {},
 ): Promise<MmxWaitingItem[]> {
   const headers: Record<string, string> = { accept: 'application/json' }
   if (options.token !== undefined && options.token !== '') headers['authorization'] = `Bearer ${options.token}`
-  const response = await fetchImpl(url, { headers })
+  // Bounded: the handler awaits this before serving the (possibly cached) catalog.
+  const signal = AbortSignal.timeout(options.timeoutMs ?? DEFAULT_CATALOG_TIMEOUT_MS)
+  const response = await fetchImpl(url, { headers, signal })
   if (!response.ok) throw new Error(`GET ${url} returned HTTP ${response.status}`)
   const payload: unknown = await response.json()
   const envelope = typeof payload === 'object' && payload !== null ? payload as { items?: unknown; issues?: unknown } : null
@@ -140,7 +155,10 @@ export function apply(ctx: HostContext, config: ServicesPluginConfig = {}): void
     cachePath: config.cachePath ?? defaultCachePath(),
     ...(config.timeoutMs === undefined ? {} : { timeoutMs: config.timeoutMs }),
     ...(mmx === null ? {} : {
-      mmxItems: () => fetchMmxItems(mmx.url, fetch, mmx.token === undefined ? {} : { token: mmx.token }),
+      mmxItems: () => fetchMmxItems(mmx.url, fetch, {
+        ...(mmx.token === undefined ? {} : { token: mmx.token }),
+        ...(config.timeoutMs === undefined ? {} : { timeoutMs: config.timeoutMs }),
+      }),
     }),
   })
   ctx.effect(() => ctx.webServer.register({
