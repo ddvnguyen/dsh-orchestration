@@ -3,6 +3,7 @@ preset: preset-standard
 mcp:
   # M-1006: :8210 (moct-x) is stale; live MMX/MOCT is :8310 (moct-backend-z + tailnet-expose@8310).
   # :3702 (multica) is excluded — requires OAuth (401).
+  # M-1348: mcp-moct and mcp-powercontext are disabled when MOCT_MEMORY_INJECT=false.
   - name: mcp-moct
     url: http://100.127.245.31:8310/mcp
   - name: mcp-powercontext

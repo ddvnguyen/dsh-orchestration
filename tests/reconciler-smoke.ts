@@ -135,5 +135,36 @@ const manifest: R.Manifest = {
   check("peer dep is link", String(pkg.dependencies["@deepseek-ai/dsh-client-ui-sidebar-right"]).startsWith("link:"));
 }
 
+// Test 11: MOCT_MEMORY_INJECT gates static memory MCP overlays (M-1348)
+{
+  check("memory inject disabled for false", R.isMemoryInjectDisabled({ MOCT_MEMORY_INJECT: "false" }));
+  check("memory inject disabled for 0", R.isMemoryInjectDisabled({ MOCT_MEMORY_INJECT: "0" }));
+  check("memory inject disabled for FALSE", R.isMemoryInjectDisabled({ MOCT_MEMORY_INJECT: " FALSE " }));
+  check("memory inject enabled for true", !R.isMemoryInjectDisabled({ MOCT_MEMORY_INJECT: "true" }));
+  check("memory inject enabled for unset", !R.isMemoryInjectDisabled({}));
+
+  for (const overlay of ["overlays/features/mcp-local.yml", "overlays/features/mcp-tailnet.yml"]) {
+    const doc = yaml.parse(fs.readFileSync(overlay, "utf8")) as { mcp: Array<{ name: string; url: string }> };
+    const offEntries = R.filterMemoryMcpEntries(doc.mcp, { MOCT_MEMORY_INJECT: "false" });
+    check(`${overlay} drops memory MCP when false`, !offEntries.some(e => e.name === "mcp-moct" || e.name === "mcp-powercontext"));
+    check(`${overlay} keeps non-memory MCP when false`, offEntries.some(e => e.name === "mcp-plannotator") && offEntries.some(e => e.name === "mcp-searxng"));
+    const onEntries = R.filterMemoryMcpEntries(doc.mcp, { MOCT_MEMORY_INJECT: "true" });
+    check(`${overlay} keeps all MCP when true`, onEntries.length === doc.mcp.length);
+    const unsetEntries = R.filterMemoryMcpEntries(doc.mcp, {});
+    check(`${overlay} keeps all MCP when unset`, unsetEntries.length === doc.mcp.length);
+  }
+
+  const patchRaw = fs.readFileSync("customizations/codemode-preset/cordis.patch.yml", "utf8");
+  const disabledLine = patchRaw.match(/id:\s*mcp-moct[\s\S]*?disabled:\s*!!js\s+(.+)/);
+  check("codemode-preset mcp-moct has disabled !!js guard", !!disabledLine);
+  if (disabledLine) {
+    const fn = new Function("process", `return Boolean(${disabledLine[1]});`);
+    check("codemode-preset mcp-moct disabled for false", fn({ env: { MOCT_MEMORY_INJECT: "false" } }) === true);
+    check("codemode-preset mcp-moct disabled for 0", fn({ env: { MOCT_MEMORY_INJECT: "0" } }) === true);
+    check("codemode-preset mcp-moct enabled for true", fn({ env: { MOCT_MEMORY_INJECT: "true" } }) === false);
+    check("codemode-preset mcp-moct enabled for unset", fn({ env: {} }) === false);
+  }
+}
+
 if (failures > 0) { console.error(`\n${failures} failure(s)`); process.exit(1); }
 console.log("\nAll reconciler tests passed.");
