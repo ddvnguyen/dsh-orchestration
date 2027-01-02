@@ -30,7 +30,7 @@
  */
 
 import { Context, Service } from '@deepseek-ai/cordis'
-import { isAbsolute, resolve, sep } from 'node:path'
+import { posix } from 'node:path'
 import type { JsonValue } from '@deepseek-ai/dsh-session'
 import { systemClock, type FleetClock } from '../../../src/types.ts'
 import type {
@@ -219,14 +219,19 @@ export class FleetPolicyService extends Service {
    */
   evaluate(input: PolicyEvalInput): PolicyDecision {
     const posture = this.getPosture({ kind: 'identity', agentId: input.actor })
-    const line = buildCommandLine(input.command, input.args)
-    const target = resolveTargetPath(input)
+    const trimmedCommand = input.command.trim()
+    const normalizedCommand = normalizeCommand(trimmedCommand)
+    const rawLine = buildCommandLine(trimmedCommand, input.args)
+    const normalizedLine = buildCommandLine(normalizedCommand, input.args)
+    const targets = resolveTargetPaths(input)
 
     let hardDeny: PolicyRule | undefined
     let softDeny: PolicyRule | undefined
     let allow: PolicyRule | undefined
     for (const rule of this.rules) {
-      if (!this.matchesRule(rule, input, line, target)) continue
+      const command = rule.mode === 'deny' ? normalizedCommand : trimmedCommand
+      const line = rule.mode === 'deny' ? normalizedLine : rawLine
+      if (!this.matchesRule(rule, command, line, targets)) continue
       if (rule.mode === 'deny') {
         if (rule.strength === 'soft') {
           if (softDeny === undefined) softDeny = rule
@@ -272,17 +277,17 @@ export class FleetPolicyService extends Service {
   // ---- internals ----
 
   /** Does a rule fire against this action? */
-  private matchesRule(rule: PolicyRule, input: PolicyEvalInput, line: string, target: string | undefined): boolean {
+  private matchesRule(rule: PolicyRule, command: string, line: string, targets: readonly string[]): boolean {
     switch (rule.kind) {
       case 'command':
-        if (input.command !== rule.value) return false
+        if (command !== rule.value) return false
         return rule.argPattern === undefined || this.regex(rule.argPattern).test(line)
       case 'command-prefix':
         if (line !== rule.value && !line.startsWith(`${rule.value} `)) return false
         return rule.argPattern === undefined || this.regex(rule.argPattern).test(line)
       case 'path-prefix': {
-        if (rule.commandPattern !== undefined && !this.regex(rule.commandPattern).test(input.command)) return false
-        return target !== undefined && isPathUnder(target, rule.value)
+        if (rule.commandPattern !== undefined && !this.regex(rule.commandPattern).test(command)) return false
+        return targets.some(target => isPathUnder(target, rule.value))
       }
     }
   }
@@ -349,6 +354,13 @@ function scopeKey(scope: PolicyScope): string {
   return scope.kind === 'context' ? 'context' : `identity:${scope.agentId}`
 }
 
+/** Extract the executable basename from a trimmed command string. */
+function normalizeCommand(command: string): string {
+  const trimmed = command.trim()
+  if (trimmed.length === 0) return ''
+  return posix.basename(trimmed)
+}
+
 /** The command line a `command` + `args` list forms. */
 function buildCommandLine(command: string, args: readonly string[] | undefined): string {
   if (args === undefined || args.length === 0) return command
@@ -356,49 +368,71 @@ function buildCommandLine(command: string, args: readonly string[] | undefined):
 }
 
 /**
- * The path an action targets, for path-prefix rules: the explicit `path` when
- * given, else the last non-flag argument (e.g. the directory of `rm -rf dir`),
- * resolved against `cwd` (relative args) and normalized.
+ * Collect and canonicalize every candidate path an action targets, for
+ * path-prefix rules: `input.path` (when given) plus every non-flag argument
+ * (and flag values after `=`) in `input.args`, resolved against `cwd`.
  */
-function resolveTargetPath(input: PolicyEvalInput): string | undefined {
-  const raw = input.path ?? lastNonFlagArg(input.args)
+function resolveTargetPaths(input: PolicyEvalInput): string[] {
+  const candidates: string[] = []
+  const addCandidate = (raw: string | undefined): void => {
+    const resolved = resolveCandidatePath(raw, input.cwd)
+    if (resolved !== undefined) candidates.push(resolved)
+  }
+
+  addCandidate(input.path)
+
+  if (input.args !== undefined) {
+    let afterDoubleDash = false
+    for (const arg of input.args) {
+      if (!afterDoubleDash && arg === '--') {
+        afterDoubleDash = true
+        continue
+      }
+      if (!afterDoubleDash && arg.startsWith('-')) {
+        const eqIdx = arg.indexOf('=')
+        if (eqIdx !== -1) {
+          addCandidate(arg.slice(eqIdx + 1))
+        }
+        continue
+      }
+      addCandidate(arg)
+    }
+  }
+
+  return candidates
+}
+
+/** Canonicalize one candidate path against `cwd` using POSIX semantics. */
+function resolveCandidatePath(raw: string | undefined, cwd: string | undefined): string | undefined {
   if (raw === undefined || raw.length === 0) return undefined
-  if (raw === '~') return expandTilde('~')
-  if (raw.startsWith('~/')) return expandTilde(raw)
-  if (isAbsolute(raw)) return normalizePath(raw)
-  if (input.cwd !== undefined && input.cwd.length > 0) return normalizePath(resolve(input.cwd, raw))
+  if (raw === '~' || raw.startsWith('~/')) return expandTilde(raw)
+  if (posix.isAbsolute(raw)) return normalizePath(raw)
+  if (cwd !== undefined && cwd.length > 0) {
+    const baseCwd = cwd === '~' || cwd.startsWith('~/') ? expandTilde(cwd) : cwd
+    if (posix.isAbsolute(baseCwd)) return normalizePath(posix.resolve(baseCwd, raw))
+    return normalizePath(posix.join(baseCwd, raw))
+  }
   return normalizePath(raw)
 }
 
-/** The last argument that is not a flag (best-effort mutation target). */
-function lastNonFlagArg(args: readonly string[] | undefined): string | undefined {
-  if (args === undefined) return undefined
-  for (let index = args.length - 1; index >= 0; index -= 1) {
-    const arg = args[index]!
-    if (arg.startsWith('-')) continue
-    return arg
-  }
-  return undefined
-}
-
-function expandTilde(path: string): string {
+function expandTilde(rawPath: string): string {
   const home = process.env.HOME ?? process.env.HOMEDRIVE ?? ''
-  if (home.length === 0) return normalizePath(path)
-  return normalizePath(path === '~' ? home : `${home}${path.slice(1)}`)
+  if (home.length === 0) return normalizePath(rawPath)
+  return normalizePath(rawPath === '~' ? home : `${home}${rawPath.slice(1)}`)
 }
 
-/** Normalize separators (no trailing slash except for the root; preserves absolute-ness). */
-function normalizePath(path: string): string {
-  const absolute = path.startsWith('/')
-  const cleaned = path.split('/').filter(segment => segment.length > 0 && segment !== '.').join('/')
-  if (cleaned.length === 0) return sep
-  return absolute ? `/${cleaned}` : cleaned
+/** Collapse `.` and `..` segments using POSIX path resolution/normalization (no trailing slash except `/`). */
+function normalizePath(rawPath: string): string {
+  const normalized = posix.isAbsolute(rawPath) ? posix.resolve(rawPath) : posix.normalize(rawPath)
+  if (normalized.length > 1 && normalized.endsWith('/')) return normalized.slice(0, -1)
+  return normalized
 }
 
 /** Segment-aware prefix check: `/etc` matches `/etc/foo`, never `/etcetera`. */
 function isPathUnder(target: string, prefix: string): boolean {
-  if (target === prefix) return true
-  return target.startsWith(prefix.endsWith('/') ? prefix : `${prefix}/`)
+  const normalizedPrefix = normalizePath(prefix)
+  if (target === normalizedPrefix) return true
+  return target.startsWith(normalizedPrefix.endsWith('/') ? normalizedPrefix : `${normalizedPrefix}/`)
 }
 
 function isPolicyPosture(value: unknown): value is PolicyPosture {
