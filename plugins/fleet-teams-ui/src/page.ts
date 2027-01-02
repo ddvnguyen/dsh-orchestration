@@ -38,7 +38,7 @@ export const FLEET_TEAMS_UI_PAGE_HTML = `<!doctype html>
   .section-title { color: #8b949e; text-transform: uppercase; font-size: 11px; letter-spacing: .06em; margin: 12px 0 6px; }
   .team { margin-bottom: 8px; }
   .team-name { font-weight: 600; color: #c9d1d9; margin-bottom: 4px; }
-  .room { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; cursor: pointer; border: 1px solid transparent; }
+  .room { width: 100%; text-align: left; background: transparent; color: inherit; display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; cursor: pointer; border: 1px solid transparent; }
   .room:hover { background: #1c2128; }
   .room.active { background: #1f2937; border-color: #30363d; }
   .room-archived { opacity: .55; }
@@ -46,6 +46,8 @@ export const FLEET_TEAMS_UI_PAGE_HTML = `<!doctype html>
   .room-badge { color: #8b949e; font-size: 11px; }
   button { font: inherit; background: #21262d; color: #e6edf3; border: 1px solid #30363d; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
   button:hover { background: #30363d; }
+  .room:focus-visible, button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid #79c0ff; outline-offset: 2px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
   button.danger { border-color: #da3633; color: #f85149; }
   button:disabled { opacity: .5; cursor: not-allowed; }
   input[type=text], input[type=checkbox], textarea, select { font: inherit; }
@@ -64,15 +66,15 @@ export const FLEET_TEAMS_UI_PAGE_HTML = `<!doctype html>
   .role-badge { font-size: 10px; padding: 1px 6px; border-radius: 8px; background: #30363d; color: #d2a8ff; text-transform: uppercase; letter-spacing: .04em; }
   .msg-ts { color: #8b949e; font-size: 11px; }
   .msg-text { margin-top: 3px; color: #c9d1d9; white-space: pre-wrap; word-break: break-word; }
-  .msg-origin { color: #484f58; font-size: 10px; margin-left: auto; }
+  .msg-origin { color: #8b949e; font-size: 10px; margin-left: auto; }
   #composer { position: sticky; bottom: 0; background: #0d1117; padding: 10px 0; border-top: 1px solid #21262d; max-width: 760px; }
   #composer-row { display: flex; gap: 8px; }
   #composer-body { flex: 1; }
-  .dialog-backdrop { position: fixed; inset: 0; background: rgba(1,4,9,.7); display: flex; align-items: center; justify-content: center; z-index: 50; }
-  .dialog { width: 560px; max-width: 94vw; max-height: 86vh; overflow-y: auto; background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 16px; }
+  dialog.dialog { width: 560px; max-width: 94vw; max-height: 86vh; overflow-y: auto; background: #161b22; color: #e6edf3; border: 1px solid #30363d; border-radius: 10px; padding: 16px; }
+  dialog.dialog::backdrop { background: rgba(1,4,9,.7); }
   .dialog h2 { margin: 0 0 12px; font-size: 15px; }
   .field { margin-bottom: 12px; }
-  .field label { display: block; color: #8b949e; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; margin-bottom: 4px; }
+  .field label, .field-heading { display: block; color: #8b949e; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; margin: 0 0 4px; font-weight: normal; }
   .member-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid #21262d; }
   .member-name { flex: 1; display: flex; align-items: center; gap: 6px; }
   .member-avatar { width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 700; color: #fff; }
@@ -87,6 +89,7 @@ export const FLEET_TEAMS_UI_PAGE_HTML = `<!doctype html>
 <header>
   <h1>fleet-teams · rooms</h1>
   <span id="statusline">loading…</span>
+  <div id="live-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
   <div id="acting-row" style="margin-top:6px;display:none">
     <label style="color:#8b949e">posting as
       <select id="acting-agent"></select>
@@ -103,8 +106,9 @@ export const FLEET_TEAMS_UI_PAGE_HTML = `<!doctype html>
       <div id="thread"></div>
       <div id="composer">
         <div id="composer-row">
+          <label for="composer-body" class="sr-only">Message this room</label>
           <textarea id="composer-body" rows="2" placeholder="Message this room…"></textarea>
-          <button id="post-btn">Post</button>
+          <button id="post-btn" type="button">Post</button>
         </div>
       </div>
     </div>
@@ -119,9 +123,19 @@ export const FLEET_TEAMS_UI_PAGE_HTML = `<!doctype html>
   var profiles = []       // /api/profiles
   var currentRoom = null  // the open room (list row)
   var lastSeq = 0         // thread seq watermark
+  var renderedRoomId = null
+  var renderedLastSeq = -1
+  var renderedMessageIds = {}
+  var activeDialog = null
+  var settingsReturnFocus = null
   var POLL_MS = 3000
 
   function esc(s) { return String(s) }
+
+  function getRoomId(row) {
+    if (!row) return null
+    return row.room ? row.room.id : row.id
+  }
 
   function el(tag, cls, text) {
     var node = document.createElement(tag)
@@ -133,6 +147,11 @@ export const FLEET_TEAMS_UI_PAGE_HTML = `<!doctype html>
   function api(path) { return '/api' + path }
 
   function setStatus(text) { document.getElementById('statusline').textContent = text }
+
+  function announce(text) {
+    var region = document.getElementById('live-status')
+    if (region) region.textContent = text
+  }
 
   function badge(agentId) {
     var p = profiles.find(function (x) { return x.agentId === agentId })
@@ -149,8 +168,16 @@ export const FLEET_TEAMS_UI_PAGE_HTML = `<!doctype html>
   // ---- room list ----
   function renderRooms() {
     var host = document.getElementById('room-list')
+    var focusedRoomId = null
+    var hadFocusInList = false
+    if (document.activeElement && host.contains(document.activeElement)) {
+      hadFocusInList = true
+      var focusedEl = document.activeElement.closest ? document.activeElement.closest('[data-room-id]') : document.activeElement
+      if (focusedEl) focusedRoomId = focusedEl.getAttribute('data-room-id')
+    }
     host.textContent = ''
     var showArchived = document.getElementById('show-archived').checked
+    var activeRoomId = getRoomId(currentRoom)
     var any = false
     rooms.forEach(function (team) {
       if (!team.rooms || team.rooms.length === 0) return
@@ -160,7 +187,11 @@ export const FLEET_TEAMS_UI_PAGE_HTML = `<!doctype html>
         var archived = row.overlay && row.overlay.archived === true
         if (archived && !showArchived) return
         any = true
-        var r = el('div', 'room' + (archived ? ' room-archived' : '') + (currentRoom && currentRoom.id === row.room.id ? ' active' : ''))
+        var isActive = activeRoomId === row.room.id
+        var r = el('button', 'room' + (archived ? ' room-archived' : '') + (isActive ? ' active' : ''))
+        r.type = 'button'
+        r.setAttribute('data-room-id', row.room.id)
+        if (isActive) r.setAttribute('aria-current', 'true')
         r.appendChild(el('span', 'room-name', (row.overlay && row.overlay.displayName) || row.room.name))
         r.appendChild(el('span', 'room-badge', row.room.memberIds.length + ' · ' + (archived ? 'archived' : row.room.scope)))
         r.addEventListener('click', function () { openRoom(row) })
@@ -169,6 +200,26 @@ export const FLEET_TEAMS_UI_PAGE_HTML = `<!doctype html>
       host.appendChild(block)
     })
     if (!any) host.appendChild(el('div', 'empty', 'no rooms yet'))
+    if (hadFocusInList) {
+      var buttons = host.querySelectorAll('button.room[data-room-id]')
+      var match = null
+      if (focusedRoomId) {
+        for (var i = 0; i < buttons.length; i++) {
+          if (buttons[i].getAttribute('data-room-id') === focusedRoomId) {
+            match = buttons[i]
+            break
+          }
+        }
+      }
+      if (match) {
+        match.focus({ preventScroll: true })
+      } else if (buttons.length > 0) {
+        buttons[0].focus({ preventScroll: true })
+      } else {
+        host.setAttribute('tabindex', '-1')
+        host.focus({ preventScroll: true })
+      }
+    }
   }
 
   function loadRooms() {
@@ -176,15 +227,18 @@ export const FLEET_TEAMS_UI_PAGE_HTML = `<!doctype html>
       .then(function (r) { return r.json() })
       .then(function (body) {
         rooms = body.teams || []
-        renderRooms()
         if (currentRoom) {
-          var fresh = findRoom(currentRoom.id)
+          var fresh = findRoom(getRoomId(currentRoom))
           if (fresh) currentRoom = fresh
           else { currentRoom = null; showPlaceholder() }
         }
+        renderRooms()
         setStatus(body.teams.length + ' team(s) · ' + new Date().toLocaleTimeString())
       })
-      .catch(function (err) { setStatus('rooms error: ' + err.message) })
+      .catch(function (err) {
+        setStatus('rooms error: ' + err.message)
+        announce('rooms error: ' + err.message)
+      })
   }
 
   function findRoom(roomId) {
@@ -199,6 +253,9 @@ export const FLEET_TEAMS_UI_PAGE_HTML = `<!doctype html>
   function openRoom(row) {
     currentRoom = row
     lastSeq = 0
+    renderedRoomId = null
+    renderedLastSeq = -1
+    renderedMessageIds = {}
     document.getElementById('room-view').style.display = ''
     document.getElementById('placeholder').style.display = 'none'
     renderRooms()
@@ -206,59 +263,106 @@ export const FLEET_TEAMS_UI_PAGE_HTML = `<!doctype html>
   }
 
   function showPlaceholder() {
+    renderedRoomId = null
+    renderedLastSeq = -1
+    renderedMessageIds = {}
     document.getElementById('room-view').style.display = 'none'
     document.getElementById('placeholder').style.display = ''
   }
 
   function loadThread() {
-    if (!currentRoom) return
-    var url = api('/rooms/' + encodeURIComponent(currentRoom.id) + '/messages')
+    var roomId = getRoomId(currentRoom)
+    if (!roomId) return
+    var url = api('/rooms/' + encodeURIComponent(roomId) + '/messages')
     if (lastSeq > 0) url += '?since=' + lastSeq
     fetch(url, { cache: 'no-store' })
       .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json() })
       .then(function (body) {
-        if (currentRoom && body.roomId !== currentRoom.id) return
+        if (getRoomId(currentRoom) !== body.roomId) return
         lastSeq = body.lastSeq
         renderThread(body)
         setStatus('seq ' + body.lastSeq + ' · ' + new Date().toLocaleTimeString())
       })
-      .catch(function (err) { setStatus('thread error: ' + err.message) })
+      .catch(function (err) {
+        setStatus('thread error: ' + err.message)
+        announce('thread error: ' + err.message)
+      })
+  }
+
+  function messageKey(m) {
+    return m.id || (m.actor + ':' + m.ts + ':' + m.body)
+  }
+
+  function buildMessageRow(m) {
+    var row = el('div', 'msg')
+    row.appendChild(avatarChip(m.sender))
+    var bodyEl = el('div', 'msg-body')
+    var head = el('div', 'msg-head')
+    head.appendChild(el('span', 'msg-name', m.sender.name))
+    head.appendChild(el('span', 'role-badge', m.sender.role))
+    head.appendChild(el('span', 'msg-ts', new Date(m.ts).toISOString().slice(11, 19)))
+    head.appendChild(el('span', 'msg-origin', m.origin === 'event' ? 'live' : 'memory'))
+    bodyEl.appendChild(head)
+    bodyEl.appendChild(el('div', 'msg-text', m.body))
+    row.appendChild(bodyEl)
+    return row
   }
 
   function renderThread(body) {
     var host = document.getElementById('thread')
+    var messages = body.messages || []
+    var logHost = document.getElementById('thread-messages')
+    var briefingPre = host.querySelector('.briefing pre')
+    if (renderedRoomId === body.roomId && logHost && briefingPre) {
+      var unseen = messages.filter(function (m) { return !renderedMessageIds[messageKey(m)] })
+      var briefingChanged = briefingPre.textContent !== esc(body.briefing)
+      if (body.lastSeq === renderedLastSeq && unseen.length === 0 && !briefingChanged) return
+      if (briefingChanged) briefingPre.textContent = esc(body.briefing)
+      if (unseen.length > 0) {
+        var emptyNode = logHost.querySelector('.empty')
+        if (emptyNode) emptyNode.remove()
+        unseen.forEach(function (m) {
+          renderedMessageIds[messageKey(m)] = true
+          logHost.appendChild(buildMessageRow(m))
+        })
+      }
+      renderedLastSeq = body.lastSeq
+      return
+    }
     host.textContent = ''
+    renderedRoomId = body.roomId
+    renderedLastSeq = body.lastSeq
+    renderedMessageIds = {}
     // Briefing header: the shared-room memory file (durable context).
     var briefing = el('details', 'briefing')
     briefing.appendChild(el('summary', '', 'Room memory (shared context)'))
     briefing.appendChild(el('pre', '', body.briefing))
     host.appendChild(briefing)
     // Chat thread: each message with sender name/avatar/role badge.
-    var messages = body.messages || []
-    if (messages.length === 0) host.appendChild(el('div', 'empty', 'no messages yet — start the conversation'))
-    messages.forEach(function (m) {
-      var row = el('div', 'msg')
-      row.appendChild(avatarChip(m.sender))
-      var bodyEl = el('div', 'msg-body')
-      var head = el('div', 'msg-head')
-      head.appendChild(el('span', 'msg-name', m.sender.name))
-      head.appendChild(el('span', 'role-badge', m.sender.role))
-      head.appendChild(el('span', 'msg-ts', new Date(m.ts).toISOString().slice(11, 19)))
-      head.appendChild(el('span', 'msg-origin', m.origin === 'event' ? 'live' : 'memory'))
-      bodyEl.appendChild(head)
-      bodyEl.appendChild(el('div', 'msg-text', m.body))
-      row.appendChild(bodyEl)
-      host.appendChild(row)
-    })
+    var log = el('div', 'thread-messages')
+    log.id = 'thread-messages'
+    log.setAttribute('role', 'log')
+    log.setAttribute('aria-live', 'polite')
+    log.setAttribute('aria-label', 'Room messages')
+    if (messages.length === 0) {
+      log.appendChild(el('div', 'empty', 'no messages yet — start the conversation'))
+    } else {
+      messages.forEach(function (m) {
+        renderedMessageIds[messageKey(m)] = true
+        log.appendChild(buildMessageRow(m))
+      })
+    }
+    host.appendChild(log)
   }
 
   // ---- composer ----
   function postMessage() {
-    if (!currentRoom) return
+    var roomId = getRoomId(currentRoom)
+    if (!roomId) return
     var text = document.getElementById('composer-body').value.trim()
     if (!text) return
     var actor = document.getElementById('acting-agent').value
-    fetch(api('/rooms/' + encodeURIComponent(currentRoom.id) + '/post'), {
+    fetch(api('/rooms/' + encodeURIComponent(roomId) + '/post'), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ actor: actor, body: text }),
@@ -266,12 +370,18 @@ export const FLEET_TEAMS_UI_PAGE_HTML = `<!doctype html>
       .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json() })
       .then(function (post) {
         document.getElementById('composer-body').value = ''
-        setStatus('posted as ' + post.sender.name)
+        var msg = 'posted as ' + post.sender.name
+        setStatus(msg)
+        announce(msg)
         lastSeq = 0
         loadThread()
         loadRooms()
       })
-      .catch(function (err) { setStatus('post error: ' + err.message) })
+      .catch(function (err) {
+        var msg = 'post error: ' + err.message
+        setStatus(msg)
+        announce(msg)
+      })
   }
 
   // ---- profiles + acting agent ----
@@ -301,75 +411,118 @@ export const FLEET_TEAMS_UI_PAGE_HTML = `<!doctype html>
 
   // ---- settings dialog ----
   function openSettings() {
-    if (!currentRoom) return
-    fetch(api('/rooms/' + encodeURIComponent(currentRoom.id)), { cache: 'no-store' })
+    var roomId = getRoomId(currentRoom)
+    if (!roomId) return
+    settingsReturnFocus = document.activeElement
+    fetch(api('/rooms/' + encodeURIComponent(roomId)), { cache: 'no-store' })
       .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json() })
       .then(function (detail) { renderSettings(detail) })
-      .catch(function (err) { setStatus('settings error: ' + err.message) })
+      .catch(function (err) {
+        settingsReturnFocus = null
+        var msg = 'settings error: ' + err.message
+        setStatus(msg)
+        announce(msg)
+      })
   }
 
-  function grantCheck(name, value) {
+  function cleanupSettingsDialog() {
+    activeDialog = null
+    var host = document.getElementById('dialog-host')
+    if (host) host.textContent = ''
+    var target = settingsReturnFocus
+    settingsReturnFocus = null
+    if (target && target.isConnected && typeof target.focus === 'function') {
+      target.focus()
+    } else if (settingsBtn && typeof settingsBtn.focus === 'function') {
+      settingsBtn.focus()
+    }
+  }
+
+  function closeSettingsDialog() {
+    if (!activeDialog) return
+    var dlg = activeDialog
+    if (typeof dlg.close === 'function' && dlg.open) {
+      dlg.close()
+    } else {
+      cleanupSettingsDialog()
+    }
+  }
+
+  function grantCheck(name, value, memberName, agentId) {
     var input = document.createElement('input')
     input.type = 'checkbox'
     input.checked = value === true
     input.setAttribute('data-grant', name)
-    input.setAttribute('data-agent', '')
+    input.setAttribute('data-agent', agentId || '')
+    input.setAttribute('aria-label', (memberName || agentId || '') + ' ' + name)
     return input
   }
 
   function renderSettings(d) {
     var host = document.getElementById('dialog-host')
+    if (!settingsReturnFocus) settingsReturnFocus = document.activeElement
+    if (activeDialog) {
+      activeDialog.removeEventListener('close', cleanupSettingsDialog)
+      if (typeof activeDialog.close === 'function' && activeDialog.open) activeDialog.close()
+      activeDialog = null
+    }
     host.textContent = ''
-    var backdrop = el('div', 'dialog-backdrop')
-    var box = el('div', 'dialog')
-    box.appendChild(el('h2', '', (d.overlay && d.overlay.displayName) || d.room.name))
-    box.appendChild(el('div', 'field', 'room ' + d.room.id + ' · scope ' + d.scope + ' · team ' + d.team.name))
+    var dialog = el('dialog', 'dialog')
+    dialog.setAttribute('aria-labelledby', 'settings-dialog-title')
+    var title = el('h2', '', (d.overlay && d.overlay.displayName) || d.room.name)
+    title.id = 'settings-dialog-title'
+    dialog.appendChild(title)
+    dialog.appendChild(el('div', 'field', 'room ' + d.room.id + ' · scope ' + d.scope + ' · team ' + d.team.name))
 
     // Room name (rename = UI-layer overlay; canonical rename is a follow-up).
     var nameField = el('div', 'field')
-    nameField.appendChild(el('label', '', 'Room name'))
+    var nameLabel = el('label', '', 'Room name')
+    nameLabel.htmlFor = 'settings-name'
+    nameField.appendChild(nameLabel)
     var nameInput = document.createElement('input')
     nameInput.type = 'text'
     nameInput.value = (d.overlay && d.overlay.displayName) || d.room.name
     nameInput.id = 'settings-name'
     nameField.appendChild(nameInput)
-    box.appendChild(nameField)
+    dialog.appendChild(nameField)
 
     // Members + grants (the read/post/join model).
     var membersField = el('div', 'field')
-    membersField.appendChild(el('label', '', 'Members + grants'))
+    membersField.appendChild(el('h3', 'field-heading', 'Members + grants'))
     d.room.memberIds.forEach(function (agentId) {
       var grants = d.memberGrants[agentId] || { read: false, post: false, join: false }
       var b = d.memberBadges[agentId]
+      var memberName = (b && b.name) || agentId
       var row = el('div', 'member-row')
       var name = el('div', 'member-name')
       name.appendChild(avatarChip(b, 'member-avatar'))
-      name.appendChild(document.createTextNode(b.name + ' (' + agentId + ')'))
+      name.appendChild(document.createTextNode(memberName + ' (' + agentId + ')'))
       row.appendChild(name)
-      var r = grantCheck('read', grants.read); r.dataset.agent = agentId
-      var p = grantCheck('post', grants.post); p.dataset.agent = agentId
-      var j = grantCheck('join', grants.join); j.dataset.agent = agentId
+      var r = grantCheck('read', grants.read, memberName, agentId)
+      var p = grantCheck('post', grants.post, memberName, agentId)
+      var j = grantCheck('join', grants.join, memberName, agentId)
       row.appendChild(wrapCheck('read', r)); row.appendChild(wrapCheck('post', p)); row.appendChild(wrapCheck('join', j))
       membersField.appendChild(row)
     })
-    box.appendChild(membersField)
+    dialog.appendChild(membersField)
 
     // Memory file + linked tasks + archive.
     var memoryField = el('div', 'field')
-    memoryField.appendChild(el('label', '', 'Shared memory file'))
+    memoryField.appendChild(el('h3', 'field-heading', 'Shared memory file'))
     memoryField.appendChild(el('div', '', d.memoryFile))
-    box.appendChild(memoryField)
+    dialog.appendChild(memoryField)
 
     var tasksField = el('div', 'field')
-    tasksField.appendChild(el('label', '', 'Linked tasks (from memory Task refs)'))
+    tasksField.appendChild(el('h3', 'field-heading', 'Linked tasks (from memory Task refs)'))
     var tasks = d.linkedTasks || []
     if (tasks.length === 0) tasksField.appendChild(el('div', 'empty', 'no linked tasks yet'))
     tasks.forEach(function (t) { tasksField.appendChild(el('span', 'pill', t)) })
-    box.appendChild(tasksField)
+    dialog.appendChild(tasksField)
 
     var archiveField = el('div', 'field')
-    archiveField.appendChild(el('label', '', 'Archive'))
+    archiveField.appendChild(el('h3', 'field-heading', 'Archive'))
     var archiveLabel = el('label', '')
+    archiveLabel.htmlFor = 'settings-archive'
     var archiveInput = document.createElement('input')
     archiveInput.type = 'checkbox'
     archiveInput.id = 'settings-archive'
@@ -377,19 +530,29 @@ export const FLEET_TEAMS_UI_PAGE_HTML = `<!doctype html>
     archiveLabel.appendChild(archiveInput)
     archiveLabel.appendChild(document.createTextNode(' archive this room (hidden from the default list)'))
     archiveField.appendChild(archiveLabel)
-    box.appendChild(archiveField)
+    dialog.appendChild(archiveField)
 
     // Actions.
     var actions = el('div', 'dialog-actions')
-    var cancel = el('button', '', 'Close'); cancel.addEventListener('click', function () { host.textContent = '' })
+    var cancel = el('button', '', 'Close')
+    cancel.type = 'button'
+    cancel.addEventListener('click', closeSettingsDialog)
     var save = el('button', '', 'Save')
+    save.type = 'button'
     save.addEventListener('click', function () { saveSettings(d.room.id) })
     actions.appendChild(cancel)
     actions.appendChild(save)
-    box.appendChild(actions)
+    dialog.appendChild(actions)
 
-    backdrop.appendChild(box)
-    host.appendChild(backdrop)
+    dialog.addEventListener('close', cleanupSettingsDialog)
+    activeDialog = dialog
+    host.appendChild(dialog)
+    if (typeof dialog.showModal === 'function') {
+      dialog.showModal()
+    } else {
+      dialog.setAttribute('open', '')
+    }
+    nameInput.focus()
   }
 
   function wrapCheck(label, input) {
@@ -421,12 +584,18 @@ export const FLEET_TEAMS_UI_PAGE_HTML = `<!doctype html>
     })
       .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json() })
       .then(function (body) {
-        document.getElementById('dialog-host').textContent = ''
-        setStatus('settings saved (' + body.room.name + ')')
+        closeSettingsDialog()
+        var msg = 'settings saved (' + body.room.name + ')'
+        setStatus(msg)
+        announce(msg)
         loadRooms()
-        if (currentRoom && currentRoom.id === roomId) { lastSeq = 0; loadThread() }
+        if (getRoomId(currentRoom) === roomId) { lastSeq = 0; loadThread() }
       })
-      .catch(function (err) { setStatus('save error: ' + err.message) })
+      .catch(function (err) {
+        var msg = 'save error: ' + err.message
+        setStatus(msg)
+        announce(msg)
+      })
   }
 
   // ---- wiring ----
@@ -438,6 +607,7 @@ export const FLEET_TEAMS_UI_PAGE_HTML = `<!doctype html>
 
   // A small "settings" affordance per room in the sidebar + the main view.
   var settingsBtn = el('button', '', 'Team settings')
+  settingsBtn.type = 'button'
   settingsBtn.style.marginLeft = '8px'
   settingsBtn.addEventListener('click', openSettings)
   document.getElementById('main').insertBefore(settingsBtn, document.getElementById('room-view'))
