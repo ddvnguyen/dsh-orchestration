@@ -189,5 +189,36 @@ const manifest: R.Manifest = {
   }
 }
 
+// Test 12: Active lanes (x, z) render stricter spill-policy maxInlineTokens override via feature overlays
+{
+  const jsTag = {
+    tag: "tag:yaml.org,2002:js",
+    identify: () => false,
+    resolve: (str: string) => ({ __js: str }),
+  };
+  for (const laneName of ["x", "z"]) {
+    const laneDoc = yaml.parse(fs.readFileSync(`lanes/${laneName}.yml`, "utf8")) as {
+      lane: string;
+      featureOverlays?: string[];
+    };
+    const overlays = laneDoc.featureOverlays ?? [];
+    check(`lane ${laneName} declares spill-policy feature overlay`, overlays.includes("spill-policy"));
+
+    const rendered: Record<string, unknown> = {};
+    for (const overlayName of overlays) {
+      const overlayPath = `overlays/features/${overlayName}.yml`;
+      check(`lane ${laneName} overlay ${overlayPath} exists`, fs.existsSync(overlayPath));
+      const overlayDoc = yaml.parse(fs.readFileSync(overlayPath, "utf8"), { customTags: [jsTag] }) as Record<string, unknown>;
+      Object.assign(rendered, overlayDoc);
+    }
+    const spillPolicy = rendered["spill-policy"] as { maxInlineTokens?: number } | undefined;
+    check(
+      `lane ${laneName} rendered spill-policy.maxInlineTokens === 4000`,
+      spillPolicy?.maxInlineTokens === 4000,
+      `got ${JSON.stringify(spillPolicy)}`,
+    );
+  }
+}
+
 if (failures > 0) { console.error(`\n${failures} failure(s)`); process.exit(1); }
 console.log("\nAll reconciler tests passed.");

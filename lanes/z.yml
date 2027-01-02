@@ -9,6 +9,7 @@ upstreamTag: dsh-v0.3.0-rc.5
 featureOverlays:
   - default-model-basalt
   - mmx
+  - spill-policy
 coreOverlay: core
 laneExtraPlugins:
   - "@multica/dsh-plugin"
