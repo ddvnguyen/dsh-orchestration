@@ -1,0 +1,46 @@
+name: modulator
+# M-1398: opt-in PathGuided Modulator DSH adapter. Default OFF: no lane declares it.
+# Enable by adding `modulator` to that lane's featureOverlays (lanes/x.yml, lanes/z.yml).
+#
+# Config keys below are copied from PathGuided/modulator
+# src/adapters/dsh/config.mjs — read that file, do not guess. Env vars it
+# reads: MODULATOR_ROLE (build|review|...), MODULATOR_MODEL, MODULATOR_SIDECAR_URL.
+plugin: "@ddvnguyen/dsh-modulator"
+# PathGuided/modulator pins the ESM Cordis plugin at src/adapters/dsh/plugin.mjs,
+# loadable via --patch <this file> (layer 2). It is NOT in manifests/baseline-plugins.json:
+# a plain `--patch` must not add dependencies to pnpm-workspace.yaml, and the
+# reconciler prunes bundles it does not recognise, so the adapter is wired per lane,
+# never via the baseline manifest.
+disabled: !!js process.env.MODULATOR_ENABLED !== "1"
+# Safe headless default: silent mode first, so baseline observation happens without
+# the plugin talking to a provider. Offload must never send provider traffic.
+modulator:
+  role: "build"          # MODULATOR_ROLE; engineer/agent lanes only (never web/ptc/Orchestrator)
+  silent: true           # start silent, enable the offload rules one at a time after POC
+  contextWindow: 98304   # basalt/qwen4-35b-a3b real max_context (96K); must match provider config
+  offStore: "/mnt/workspace/clouds/dsh-modulator/offstore"  # outside every git checkout / workspace
+  offload:
+    minBytes: 16384      # offload tool output >16 KiB (offload-large-output)
+    maxBytes: 1048576
+    paths:
+      - "**/*.diff"
+      - "**/*.log"
+  edit:
+    mismatchPolicy: "warn"   # edit-mismatch: warn, do not block the turn
+  guard:
+    maxSelfReview: 0           # fresh-self-review disabled: Basalt has only 3 local GPU slots
+  stacks:
+    - "go"
+    - "typescript-node"
+  lanes:
+    # Lane-scoped allowlist: headless/native engineer lanes only. `web`, `ptc`,
+    # read-only/Orchestrator lanes are absent on purpose and can never opt in
+    # through a shared default.
+    - "z"        # DSH 0.3.0-rc.5, headless (dsh-z, server-01)
+    - "x"        # DSH 0.4.0-rc.x — Owner-approval lane; never live-deployed
+  # Test-only override for the disposable local-qwen4 POC; never used by a lane.
+  laneOverride:
+    "local-qwen4":
+      contextWindow: 98304
+      guard:
+        maxSelfReview: 0
