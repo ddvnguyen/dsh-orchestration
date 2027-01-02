@@ -2,7 +2,7 @@
   "name": "@hydra/dsh-orchestration",
   "version": "1.0.0",
   "private": true,
-  "description": "Fleet orchestration plugins for deepseek-harness (DSH) \u2014 V3 agent team runtime.",
+  "description": "Fleet orchestration plugins for deepseek-harness (DSH) — V3 agent team runtime.",
   "type": "module",
   "scripts": {
     "bootstrap": "tsx team/bootstrap.ts",
@@ -30,8 +30,9 @@
     "test:reconciler": "tsx tests/reconciler-smoke.ts",
     "test:services": "tsx tests/services-smoke.ts"
   },
-  "dependencies": {},
   "devDependencies": {
+    "@types/node": "^26.6.12",
+    "esbuild": "^0.28.2",
     "tsx": "^4.22.0",
     "typescript": "^5.7.0",
     "yaml": "^2.8.0"

@@ -102,6 +102,7 @@ Layer 2 strictly separates **deploy-owned configuration** from **Owner/UI-owned 
      - `overlays/features/mcp-local.yml` (lane `x`): mounts `mcp-moct` (`http://100.127.245.31:8310/mcp`), `mcp-powercontext` (`http://127.0.0.1:8001/mcp/`), `mcp-plannotator` (`http://127.0.0.1:32891/mcp`), `mcp-searxng` (`http://100.108.233.103:3002/mcp`), and `mcp-gemini` (`http://100.127.245.31:8311/mcp`) **inside `preset-standard`** (host-scope MCP rows do not reach isolated agent presets).
      - `overlays/features/mcp-tailnet.yml` (lane `v` on `server-02`): same MCP servers pointed at `server-00` tailnet address (`100.127.245.31:<port>`).
      - `overlays/features/mmx.yml` (lane `z` only): configures `@multica/dsh-plugin` (`serverUrl`, `workspaceSlug`, `moctUrl`, secret token via env/file outside git).
+     - `overlays/features/spill-policy.yml` (lanes `x` and `z`): overrides `@deepseek-ai/dsh-spill-policy` `maxInlineTokens` to `4000` (stricter than the upstream `12500` base bundle default) to cut mid-turn context bloat without modifying global upstream defaults. **Operational note (fail-open risk):** `spill-policy` fails open when `spillStore.saveText()` throws (`deepseek-harness/packages/spill/spill-policy/src/index.ts:L127-L130`), keeping full inline tool output in context; operators must monitor spill storage health, permissions, and free disk space on each lane.
 3. **Owner UI Config (`data/home/profiles/web/cordis.patch.yml`) — 100% Owner/UI-owned:**
    - Deploys **never** overwrite `cordis.patch.yml`, so turning plugins on/off or changing UI settings in DSH survives every deploy.
    - Third-party plugins (especially `@michengai/dsh-codex-ui`) must **never** be manually mounted via `- insert:` in `cordis.patch.yml` — they belong in `dsh.profile.bundles` so DSH's Plugins UI can manage, toggle, and update them.
@@ -188,7 +189,7 @@ Current since M-1220 (2026-12-27). Lane `v` is retired. Sections of this documen
 | **Host & Runtime** | `server-01` Incus container `dsh-z`, user units `dsh-z` (loopback `:3182`) + `dsh-z-edge` (`:3180`) | `server-02` (Void Linux aarch64), `/mnt/workspace/dsh-x`, `:3181` |
 | **Public URL** | `https://dsh-z.ddvnguyen.com` | `https://dsh-x.ddvnguyen.com` |
 | **DSH Update Cadence** | Tracks compatible upstream release / rc | First to receive new upstream alpha/rc tags |
-| **Feature Overlays** | `default-model-basalt` + `mmx` | `default-model-basalt` + `mcp-tailnet` |
+| **Feature Overlays** | `default-model-basalt` + `mmx` + `spill-policy` | `default-model-basalt` + `mcp-tailnet` + `spill-policy` |
 | **Deploy** | By hand; the CI workflows still target server-00 | By hand |
 
 ---

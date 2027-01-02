@@ -217,6 +217,24 @@ async function main(): Promise<void> {
     const pageText = await page.text()
     assertPass('the page is self-contained (no external deps) + carries the identity/role affordances',
       pageText.includes('fleet-teams') && pageText.includes('role-badge') && pageText.includes('Team settings'))
+    assertPass('room list uses native <button> controls with data-room-id and aria-current',
+      pageText.includes("el('button', 'room'")
+        && pageText.includes("setAttribute('data-room-id'")
+        && pageText.includes("setAttribute('aria-current', 'true')"))
+    assertPass('settings modal uses native <dialog> with showModal() and aria-labelledby',
+      pageText.includes("el('dialog', 'dialog')")
+        && pageText.includes('dialog.showModal()')
+        && pageText.includes("setAttribute('aria-labelledby', 'settings-dialog-title')"))
+    assertPass('composer and settings inputs have associated labels',
+      pageText.includes('for="composer-body"')
+        && pageText.includes("htmlFor = 'settings-name'")
+        && pageText.includes("el('h3', 'field-heading'"))
+    assertPass('status notifications and thread messages expose polite live regions',
+      pageText.includes('role="status" aria-live="polite"')
+        && pageText.includes("setAttribute('role', 'log')")
+        && pageText.includes("setAttribute('aria-live', 'polite')"))
+    assertPass('.msg-origin meets WCAG AA contrast with #8b949e',
+      pageText.includes('.msg-origin { color: #8b949e;') && !pageText.includes('#484f58'))
 
     const health = await fetchJson(`${base}/health`)
     assertPass('GET /health → 200 ok with store stats',

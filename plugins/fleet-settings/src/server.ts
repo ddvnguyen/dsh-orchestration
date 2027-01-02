@@ -301,7 +301,7 @@ async function resume(
   const text = typeof body?.text === 'string' ? body.text as string : ''
   const baseUrl = pickBaseUrl(deps, body)
   const seam = resumeSeam(baseUrl ?? 'http://localhost', sessionId, text)
-  const executed = await executeSeam(seam, baseUrl)
+  const executed = await executeSeam(seam, baseUrl, deps.allowedGatewayHosts)
   return {
     ok: true,
     session: entry === undefined ? undefined : toSessionRow(entry),
@@ -318,10 +318,10 @@ async function archive(
   body: Record<string, unknown> | undefined,
 ): Promise<Record<string, unknown>> {
   const archived = body?.archived === undefined ? true : body.archived === true
-  const overlay = deps.overlay.setArchived(sessionId, archived)
   const baseUrl = pickBaseUrl(deps, body)
+  const overlay = deps.overlay.setArchived(sessionId, archived)
   const seam = archiveSeam(baseUrl ?? 'http://localhost', sessionId)
-  const executed = await executeSeam(seam, baseUrl)
+  const executed = await executeSeam(seam, baseUrl, deps.allowedGatewayHosts)
   return {
     ok: true,
     sessionId,
@@ -427,9 +427,11 @@ function roomSettings(
 
 // ---- helpers ----
 
-/** Resolve the dsh web base URL: the request may override the configured one. */
+/** Resolve the configured dsh web base URL; reject caller-supplied request-body overrides. */
 function pickBaseUrl(deps: SettingsDeps, body: Record<string, unknown> | undefined): string | undefined {
-  if (typeof body?.dshWebBaseUrl === 'string' && (body.dshWebBaseUrl as string).length > 0) return body.dshWebBaseUrl as string
+  if (body !== undefined && Object.prototype.hasOwnProperty.call(body, 'dshWebBaseUrl') && body.dshWebBaseUrl !== undefined) {
+    throw new Error('fleet-settings: request body must not specify "dshWebBaseUrl"')
+  }
   return deps.dshWebBaseUrl
 }
 
@@ -535,6 +537,8 @@ export interface FleetSettingsServerConfig {
   trustedHosts?: readonly string[]
   /** Explicit trusted origin allowlist for CORS (never `*`). */
   allowedOrigins?: readonly string[]
+  /** Explicit allowlist of trusted non-loopback gateway hostnames. */
+  allowedGatewayHosts?: readonly string[]
 }
 
 /**
@@ -557,7 +561,11 @@ export class FleetSettingsServer {
     const pageHtml = settingsPageHtml('/api')
     const home = config.home ?? resolveDshHome()
     const storeDir = join(home, 'fleet')
-    this.deps = createSettingsDeps({ home, dshWebBaseUrl: config.dshWebBaseUrl })
+    this.deps = createSettingsDeps({
+      home,
+      dshWebBaseUrl: config.dshWebBaseUrl,
+      allowedGatewayHosts: config.allowedGatewayHosts,
+    })
     this.configHost = config.host ?? process.env.FLEET_SETTINGS_HOST ?? '127.0.0.1'
     const explicit = config.port ?? Number(process.env.FLEET_SETTINGS_PORT ?? '3094')
     this.configPort = Number.isFinite(explicit) ? explicit : 3094

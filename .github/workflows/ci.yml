@@ -1,8 +1,14 @@
 name: ci
 
 on:
+  push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -10,6 +16,7 @@ permissions:
 jobs:
   linux:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Check out this repository
         uses: actions/checkout@v4
@@ -18,9 +25,54 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '24'
+          cache: 'npm'
 
       - name: Install dependencies
-        run: npm install tsx yaml
+        run: npm ci
+
+      - name: Typecheck active TypeScript files
+        run: npm run typecheck
+
+      - name: Check dsh-services bundle freshness
+        run: |
+          ESBUILD_BIN="$PWD/node_modules/.bin/esbuild" node plugins/dsh-services/scripts/build.mjs
+          git diff --exit-code plugins/dsh-services/lib/
+
+      - name: Validate active YAML and JSON manifests
+        run: |
+          node --input-type=module -e "
+            import fs from 'node:fs';
+            import path from 'node:path';
+            import { parseDocument } from 'yaml';
+
+            const dirs = ['lanes', 'overlays', 'manifests', 'customizations'];
+            const files = [];
+            function walk(dir) {
+              if (!fs.existsSync(dir)) return;
+              for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+                const full = path.join(dir, entry.name);
+                if (entry.isDirectory()) walk(full);
+                else if (/\.(ya?ml|json)$/i.test(entry.name)) files.push(full);
+              }
+            }
+            for (const d of dirs) walk(d);
+            files.sort();
+
+            let count = 0;
+            for (const f of files) {
+              const text = fs.readFileSync(f, 'utf8');
+              if (/\.json$/i.test(f)) {
+                JSON.parse(text);
+              } else {
+                const doc = parseDocument(text, { strict: true });
+                if (doc.errors.length > 0) {
+                  throw new Error(f + ': ' + doc.errors.map(e => e.message).join('; '));
+                }
+              }
+              count++;
+            }
+            console.log('Validated ' + count + ' YAML/JSON manifest files.');
+          "
 
       - name: Run reconciler unit tests
         run: npx tsx tests/reconciler-smoke.ts

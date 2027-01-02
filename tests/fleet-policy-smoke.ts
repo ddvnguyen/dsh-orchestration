@@ -290,6 +290,91 @@ async function main(): Promise<void> {
       })())
   }
 
+  // ---- 9. REGRESSION: command canonicalization, path traversal, and multi-argument paths ----
+  {
+    const bypassCases: ReadonlyArray<{ label: string; input: PolicyEvalInput; expectedRuleId: string }> = [
+      {
+        label: 'parent-segment traversal path (/tmp/../etc/test-marker)',
+        input: { actor: 'test-agent', command: 'rm', path: '/tmp/../etc/test-marker' },
+        expectedRuleId: 'deny-write-etc',
+      },
+      {
+        label: "multi-argument protected path (['/etc/test-marker', '/tmp/test-marker'])",
+        input: { actor: 'test-agent', command: 'rm', args: ['/etc/test-marker', '/tmp/test-marker'] },
+        expectedRuleId: 'deny-write-etc',
+      },
+      {
+        label: 'full-path mutating executable (/bin/rm on /etc/test-marker)',
+        input: { actor: 'test-agent', command: '/bin/rm', path: '/etc/test-marker' },
+        expectedRuleId: 'deny-write-etc',
+      },
+      {
+        label: 'full-path git force-push (/usr/bin/git push --force)',
+        input: { actor: 'test-agent', command: '/usr/bin/git', args: ['push', '--force'] },
+        expectedRuleId: 'deny-git-force-push',
+      },
+    ]
+
+    for (const posture of ['Strict', 'Auto', 'Dangerous'] as const) {
+      for (const testCase of bypassCases) {
+        const { bus, policy } = mountPolicy({ defaultPosture: posture })
+        const decision = deniedOf(policy.evaluate(testCase.input))
+        assertPass(`${posture}: evaluate denies ${testCase.label}`,
+          decision.rule?.id === testCase.expectedRuleId, JSON.stringify(decision))
+        const blocked = assertBlocked(policy, testCase.input)
+        assertPass(`${posture}: authorize throws PolicyDeniedError for ${testCase.label}`,
+          blocked.decision.rule?.id === testCase.expectedRuleId, JSON.stringify(blocked.decision))
+        assertPass(`${posture}: fleet/policy-denied emitted for ${testCase.label}`,
+          eventsOf(bus, POLICY_EVENT_TYPES.denied).length === 1)
+      }
+    }
+
+    // Relative traversal combined with cwd, tilde traversal, flag values after `=`, `--`, and combined path + args.
+    const { policy } = mountPolicy({ defaultPosture: 'Auto' })
+    const cwdTraversal = deniedOf(policy.evaluate({ actor: 'test-agent', command: 'rm', cwd: '/tmp', args: ['../etc/test-marker'] }))
+    assertPass('Auto: cwd-relative traversal (../etc/test-marker from /tmp) triggers deny-write-etc',
+      cwdTraversal.rule?.id === 'deny-write-etc', JSON.stringify(cwdTraversal))
+
+    const prevHome = process.env.HOME
+    try {
+      process.env.HOME = '/tmp'
+      const tildeTraversal = deniedOf(policy.evaluate({ actor: 'test-agent', command: 'rm', path: '~/../etc/test-marker' }))
+      assertPass('Auto: tilde traversal (~/../etc/test-marker) triggers deny-write-etc',
+        tildeTraversal.rule?.id === 'deny-write-etc', JSON.stringify(tildeTraversal))
+    } finally {
+      if (prevHome === undefined) delete process.env.HOME
+      else process.env.HOME = prevHome
+    }
+
+    const flagEqTarget = deniedOf(policy.evaluate({ actor: 'test-agent', command: 'mv', args: ['--target-directory=/etc', '/tmp/file'] }))
+    assertPass('Auto: flag value after `=` (--target-directory=/etc) triggers deny-write-etc',
+      flagEqTarget.rule?.id === 'deny-write-etc', JSON.stringify(flagEqTarget))
+
+    const doubleDashTarget = deniedOf(policy.evaluate({ actor: 'test-agent', command: 'rm', args: ['--', '/etc/test-marker'] }))
+    assertPass('Auto: argument after `--` triggers deny-write-etc',
+      doubleDashTarget.rule?.id === 'deny-write-etc', JSON.stringify(doubleDashTarget))
+
+    const pathPlusArgs = deniedOf(policy.evaluate({ actor: 'test-agent', command: 'rm', path: '/tmp/safe', args: ['/etc/test-marker'] }))
+    assertPass('Auto: protected path in args is still denied when input.path is safe',
+      pathPlusArgs.rule?.id === 'deny-write-etc', JSON.stringify(pathPlusArgs))
+
+    const fullPathCommand = deniedOf(policy.evaluate({ actor: 'test-agent', command: '  /sbin/mkfs  ', args: ['/dev/sda1'] }))
+    assertPass('Auto: full-path destructive command (/sbin/mkfs) triggers deny-destructive-mkfs',
+      fullPathCommand.rule?.id === 'deny-destructive-mkfs', JSON.stringify(fullPathCommand))
+
+    // Guardrails: read-only access to protected paths and Strict allowlist semantics are preserved.
+    assertPass('Auto: read-only cat with traversal path (/tmp/../etc/hostname) remains allowed',
+      policy.evaluate({ actor: 'test-agent', command: 'cat', path: '/tmp/../etc/hostname' }).allowed === true)
+    assertPass('Auto: read-only /bin/cat on /etc/hostname remains allowed',
+      policy.evaluate({ actor: 'test-agent', command: '/bin/cat', path: '/etc/hostname' }).allowed === true)
+
+    const strict = mountPolicy({ defaultPosture: 'Strict' })
+    assertPass('Strict: full-path /tmp/evil/ls does NOT bypass the Strict allowlist',
+      strict.policy.evaluate({ actor: 'test-agent', command: '/tmp/evil/ls' }).allowed === false)
+    assertPass('Strict: bare ls remains allowlisted',
+      strict.policy.evaluate({ actor: 'test-agent', command: 'ls' }).allowed === true)
+  }
+
   console.log('policy-smoke: ALL PASS')
 }
 
