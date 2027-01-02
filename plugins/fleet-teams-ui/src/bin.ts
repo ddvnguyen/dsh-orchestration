@@ -20,36 +20,15 @@
  * @module @hydra/dsh-fleet-teams-ui/bin
  */
 
+import { installSignalShutdown, parseHostPortArgs } from '../../../src/cli-helpers.ts'
 import { FleetTeamsUiServer } from './server.ts'
 
-function parseArgs(argv: string[]): { host?: string; port?: number } {
-  const result: { host?: string; port?: number } = {}
-  const read = (flag: string): string | undefined => {
-    const at = argv.indexOf(flag)
-    return at !== -1 && at < argv.length - 1 ? argv[at + 1] : undefined
-  }
-  const host = read('--host')
-  if (host !== undefined) result.host = host
-  const port = read('--port')
-  if (port !== undefined) {
-    const parsed = Number.parseInt(port, 10)
-    if (Number.isFinite(parsed)) result.port = parsed
-  }
-  return result
-}
-
 async function main(): Promise<void> {
-  const { host, port } = parseArgs(process.argv.slice(2))
-  const server = new FleetTeamsUiServer({ host, port })
+  const server = new FleetTeamsUiServer(parseHostPortArgs(process.argv.slice(2)))
   await server.listen()
   // eslint-disable-next-line no-console
   console.log(`fleet-teams-ui-server listening on http://${server.host}:${server.port} (${server.service.listRooms().length} rooms)`)
-  const shutdown = async (): Promise<void> => {
-    await server.close()
-    process.exit(0)
-  }
-  process.on('SIGINT', () => { void shutdown() })
-  process.on('SIGTERM', () => { void shutdown() })
+  installSignalShutdown(server)
 }
 
 void main().catch((error: unknown) => {

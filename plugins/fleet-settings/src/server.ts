@@ -32,18 +32,27 @@
  * @module @hydra/dsh-fleet-settings/server
  */
 
-import { createServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { withMountPrefix } from '../../../src/family-mount.ts'
+import {
+  methodNotAllowed,
+  parseBudgetScope,
+  readJsonBody,
+  requirePositiveNumber,
+  requireString,
+  writeJson,
+} from '../../../src/http-helpers.ts'
 import { withRequestLog, type RequestLogTarget } from '../../../src/request-log.ts'
+import { StandaloneHttpServer } from '../../../src/standalone-server.ts'
+import { teamList, toAgentView, toSessionRow, type AgentView, type SessionRow } from '../../../src/view-mappers.ts'
 import { settingsPageHtml } from './page.ts'
 import { createSettingsDeps, resumeSeam, archiveSeam, executeSeam, type SettingsDeps } from './service.ts'
-import type { FleetAgentProfile } from '../../fleet-agent/src/service.ts'
 import type { GrantMask } from '../../fleet-teams/src/types.ts'
-import type { FleetBudgetScope } from '../../fleet-budget/src/types.ts'
+
+export type { AgentView, SessionRow }
 
 /** The route surfaces the settings page serves (any HTTP carrier can mount). */
 export interface SettingsHandlers {
@@ -147,7 +156,7 @@ async function dispatchApi(req: IncomingMessage, res: ServerResponse, deps: Sett
     // ---- teams ----
     if (pathname === '/api/teams') {
       if (req.method !== 'GET') return methodNotAllowed(res, req.method)
-      writeJson(res, 200, teamList(deps))
+      writeJson(res, 200, teamList(deps.teams))
       return
     }
     const roomSettingsMatch = /^\/api\/teams\/([^/]+)\/rooms\/([^/]+)\/settings$/.exec(pathname)
@@ -168,14 +177,14 @@ async function dispatchApi(req: IncomingMessage, res: ServerResponse, deps: Sett
       if (req.method === 'POST') {
         const body = await readJsonBody(req)
         try {
-          const scope = parseBudgetScope(body)
-          const cap = requirePositiveNumber(body, 'cap')
+          const scope = parseBudgetScope(body, { prefix: 'fleet-settings' })
+          const cap = requirePositiveNumber(body, 'cap', 'fleet-settings')
           const budget = deps.budgets.setBudget({
             scope,
             cap,
             ...(typeof body?.unit === 'string' ? { unit: body.unit as 'tokens' | 'cost' } : {}),
             ...(typeof body?.owner === 'string' && (body.owner as string).length > 0 ? { owner: body.owner as string } : {}),
-          }, requireString(body, 'actor'))
+          }, requireString(body, 'actor', 'fleet-settings'))
           writeJson(res, 200, { ok: true, budget })
           return
         } catch (error) {
@@ -195,11 +204,11 @@ async function dispatchApi(req: IncomingMessage, res: ServerResponse, deps: Sett
       if (req.method === 'POST') {
         const body = await readJsonBody(req)
         try {
-          const posture = requireString(body, 'posture')
+          const posture = requireString(body, 'posture', 'fleet-settings')
           const scope = body?.scope === 'identity'
-            ? { kind: 'identity' as const, agentId: requireString(body, 'agentId') }
+            ? { kind: 'identity' as const, agentId: requireString(body, 'agentId', 'fleet-settings') }
             : { kind: 'context' as const }
-          const effective = deps.policy.setPosture(scope, posture as never, requireString(body, 'actor'))
+          const effective = deps.policy.setPosture(scope, posture as never, requireString(body, 'actor', 'fleet-settings'))
           writeJson(res, 200, { ok: true, posture: effective, scope })
           return
         } catch (error) {
@@ -235,33 +244,6 @@ async function sessionList(deps: SettingsDeps): Promise<{
     running: sessions.filter(session => session.status === 'running').length,
     archived: sessions.filter(session => session.archived).map(session => session.id),
     sessions,
-  }
-}
-
-/** One session row the page renders (ledger-derived + overlay-aware). */
-export interface SessionRow {
-  id: string
-  title?: string
-  agentPreset?: string
-  origin?: 'subagent'
-  cwd?: string
-  status: 'running' | 'done' | 'idle'
-  hasActivity: boolean
-  createdAt: number
-  updatedAt: number
-}
-
-function toSessionRow(entry: Awaited<ReturnType<SettingsDeps['ledger']['list']>>[number]): SessionRow {
-  return {
-    id: entry.id,
-    ...(entry.title !== undefined ? { title: entry.title } : {}),
-    ...(entry.agentPreset !== undefined ? { agentPreset: entry.agentPreset } : {}),
-    ...(entry.origin !== undefined ? { origin: entry.origin } : {}),
-    ...(entry.header.cwd !== undefined ? { cwd: entry.header.cwd } : {}),
-    status: entry.status,
-    hasActivity: entry.hasActivity,
-    createdAt: entry.header.createdAt,
-    updatedAt: entry.updatedAt,
   }
 }
 
@@ -309,68 +291,13 @@ async function archive(
 
 // ---- fleet settings views ----
 
-/** The fleet-agent profile surface (public fields only, like fleet-agent-admin). */
-export interface AgentView {
-  agentId: string
-  name: string
-  role: string
-  status: string
-  claimRole?: string
-  cwd?: string
-  tier?: string
-  provider?: string
-  model?: string
-  promptFile?: string
-  avatar?: string
-  enabled: boolean
-  createdAt: number
-  publicKey: string
-}
-
-function toAgentView(profile: FleetAgentProfile): AgentView {
-  return {
-    agentId: profile.agentId,
-    name: profile.name,
-    role: profile.role,
-    status: profile.status,
-    ...(profile.claimRole !== undefined ? { claimRole: profile.claimRole } : {}),
-    ...(profile.cwd !== undefined ? { cwd: profile.cwd } : {}),
-    ...(profile.tier !== undefined ? { tier: profile.tier } : {}),
-    ...(profile.provider !== undefined ? { provider: profile.provider } : {}),
-    ...(profile.model !== undefined ? { model: profile.model } : {}),
-    ...(profile.promptFile !== undefined ? { promptFile: profile.promptFile } : {}),
-    ...(profile.avatar !== undefined ? { avatar: profile.avatar } : {}),
-    enabled: profile.enabled,
-    createdAt: profile.createdAt,
-    publicKey: profile.publicKey,
-  }
-}
-
-/** Teams + rooms + members + effective grants (the teams tab, read view). */
-function teamList(deps: SettingsDeps): {
-  ok: boolean
-  teams: Array<{ team: unknown; rooms: Array<{ room: unknown; members: string[]; grants: Record<string, GrantMask> }> }>
-} {
-  return {
-    ok: true,
-    teams: deps.teams.listTeams().map(team => ({
-      team,
-      rooms: deps.teams.listRooms(team.id).map(room => {
-        const grants: Record<string, GrantMask> = {}
-        for (const agentId of room.memberIds) grants[agentId] = deps.teams.effectiveGrants(agentId, room.id)
-        return { room, members: room.memberIds, grants }
-      }),
-    })),
-  }
-}
-
 /** Settings-dialog mutations: grants / join / leave via the fleet-teams service. */
 function roomSettings(
   deps: SettingsDeps,
   roomId: string,
   body: Record<string, unknown> | undefined,
 ): { ok: boolean; room: unknown; grantsUpdated: boolean } {
-  const actor = requireString(body, 'actor')
+  const actor = requireString(body, 'actor', 'fleet-settings')
   const room = deps.teams.getRoom(roomId)
   if (room === undefined) throw new Error(`fleet-settings: room "${roomId}" not found`)
 
@@ -393,8 +320,8 @@ function roomSettings(
       : undefined
     deps.teams.setRoomGrants(roomId, { ...(grants !== undefined ? { grants } : {}), overrides: overrideRecord }, actor)
   }
-  if (body?.join !== undefined) deps.teams.joinRoom(roomId, requireString(body, 'join'))
-  if (body?.leave !== undefined) deps.teams.leaveRoom(roomId, requireString(body, 'leave'))
+  if (body?.join !== undefined) deps.teams.joinRoom(roomId, requireString(body, 'join', 'fleet-settings'))
+  if (body?.leave !== undefined) deps.teams.leaveRoom(roomId, requireString(body, 'leave', 'fleet-settings'))
 
   return { ok: true, room: deps.teams.getRoom(roomId), grantsUpdated: body?.grants !== undefined || body?.overrides !== undefined }
 }
@@ -421,81 +348,6 @@ function pickAgentPatch(body: Record<string, unknown> | undefined): Record<strin
   return patch
 }
 
-/** Parse the budget scope from a set-budget body. */
-function parseBudgetScope(body: Record<string, unknown> | undefined): FleetBudgetScope {
-  if (body?.scope === undefined) return { kind: 'global' }
-  if (typeof body.scope !== 'object' || body.scope === null) throw new Error('fleet-settings: budget scope must be an object')
-  const scope = body.scope as Record<string, unknown>
-  if (scope.kind === 'global') return { kind: 'global' }
-  if (scope.kind === 'agent') {
-    const agentId = scope.agentId
-    if (typeof agentId !== 'string' || agentId.length === 0) {
-      throw new Error('fleet-settings: an agent budget scope requires a non-empty "agentId"')
-    }
-    return { kind: 'agent', agentId }
-  }
-  throw new Error('fleet-settings: unsupported budget scope (global or agent supported)')
-}
-
-function requireString(body: Record<string, unknown> | undefined, key: string): string {
-  if (body === undefined || typeof body[key] !== 'string' || (body[key] as string).length === 0) {
-    throw new Error(`fleet-settings: a non-empty "${key}" is required`)
-  }
-  return body[key] as string
-}
-
-function requirePositiveNumber(body: Record<string, unknown> | undefined, key: string): number {
-  const value = body?.[key]
-  if (typeof value !== 'number' || !(value > 0)) throw new Error(`fleet-settings: a positive number "${key}" is required`)
-  return value
-}
-
-function writeJson(res: ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'cache-control': 'no-store',
-    'access-control-allow-origin': '*',
-  })
-  res.end(JSON.stringify(body))
-}
-
-function methodNotAllowed(res: ServerResponse, method: string | undefined): void {
-  writeJson(res, 405, { ok: false, error: `method not allowed: ${method ?? ''}` })
-}
-
-/** Read + parse a small JSON request body (settings edits are tiny). */
-function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown> | undefined> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = []
-    let size = 0
-    req.on('data', (chunk: Buffer) => {
-      size += chunk.length
-      if (size > 1_000_000) {
-        reject(new Error('request body too large'))
-        req.destroy()
-        return
-      }
-      chunks.push(chunk)
-    })
-    req.on('end', () => {
-      const raw = Buffer.concat(chunks).toString('utf8').trim()
-      if (raw.length === 0) {
-        resolve(undefined)
-        return
-      }
-      try {
-        const parsed: unknown = JSON.parse(raw)
-        resolve(parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
-          ? parsed as Record<string, unknown>
-          : undefined)
-      } catch (error) {
-        reject(error instanceof Error ? error : new Error(String(error)))
-      }
-    })
-    req.on('error', reject)
-  })
-}
-
 /** Standalone server configuration (the `fleet-settings-server` bin). */
 export interface FleetSettingsServerConfig {
   /** Listen host. Default `127.0.0.1`. */
@@ -518,12 +370,7 @@ export interface FleetSettingsServerConfig {
 export class FleetSettingsServer {
   private readonly deps: SettingsDeps
   private readonly handlers: SettingsHandlers
-  private readonly server: ReturnType<typeof createServer>
-  private listenedPort = 0
-  private closed = false
-
-  private readonly configHost: string
-  private readonly configPort: number
+  private readonly http: StandaloneHttpServer
 
   constructor(config: FleetSettingsServerConfig = {}) {
     const pageHtml = settingsPageHtml('/api')
@@ -533,23 +380,19 @@ export class FleetSettingsServer {
       dshWebBaseUrl: config.dshWebBaseUrl,
       allowedGatewayHosts: config.allowedGatewayHosts,
     })
-    this.configHost = config.host ?? process.env.FLEET_SETTINGS_HOST ?? '127.0.0.1'
-    const explicit = config.port ?? Number(process.env.FLEET_SETTINGS_PORT ?? '3094')
-    this.configPort = Number.isFinite(explicit) ? explicit : 3094
     this.handlers = createSettingsHandlers(this.deps, pageHtml, '', {
       svc: 'fleet-settings',
       storeDir: join(home, 'fleet'),
     })
-    this.server = createServer((req, res) => {
-      this.dispatch(req, res).catch((error: unknown) => {
-        if (!res.headersSent) {
-          writeJson(res, 500, { ok: false, error: error instanceof Error ? error.message : String(error) })
-        } else {
-          res.destroy()
-        }
-      })
+    this.http = new StandaloneHttpServer({
+      label: 'fleet-settings-server',
+      host: config.host,
+      hostEnv: 'FLEET_SETTINGS_HOST',
+      port: config.port,
+      portEnv: 'FLEET_SETTINGS_PORT',
+      defaultPort: 3094,
+      dispatch: (req, res) => this.dispatch(req, res),
     })
-    this.server.on('error', (error) => { this.onError(error) })
   }
 
   /** The live settings dep set backing this server (surface for tests). */
@@ -559,35 +402,22 @@ export class FleetSettingsServer {
 
   /** The bind host (surface for tests/status). */
   get host(): string {
-    return this.configHost
+    return this.http.host
   }
 
   /** The bound port (OS-assigned when config.port was 0). */
   get port(): number {
-    return this.listenedPort
+    return this.http.port
   }
 
   /** Bind and start listening. */
   listen(): Promise<void> {
-    return new Promise((resolve, reject) => {
-      this.server.once('error', reject)
-      this.server.listen(this.configPort, this.configHost, () => {
-        this.server.off('error', reject)
-        const address = this.server.address()
-        this.listenedPort = address !== null && typeof address === 'object' ? address.port : 0
-        resolve()
-      })
-    })
+    return this.http.listen()
   }
 
   /** Stop accepting connections and close. */
   close(): Promise<void> {
-    if (this.closed) return Promise.resolve()
-    this.closed = true
-    return new Promise((resolve) => {
-      this.server.closeAllConnections()
-      this.server.close(() => resolve())
-    })
+    return this.http.close()
   }
 
   private async dispatch(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -596,11 +426,5 @@ export class FleetSettingsServer {
     if (pathname === '/' || pathname === '/fleet-settings' || pathname === '/fleet-settings/') return this.handlers.index(req, res)
     if (pathname.startsWith('/api/')) return this.handlers.api(req, res)
     writeJson(res, 404, { ok: false, error: `not found: ${req.method ?? ''} ${pathname}` })
-  }
-
-  private onError(error: Error): void {
-    if (this.closed) return
-    // eslint-disable-next-line no-console
-    console.error(`fleet-settings-server: ${error.message}`)
   }
 }
