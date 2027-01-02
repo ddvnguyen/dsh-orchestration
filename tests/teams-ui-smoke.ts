@@ -58,8 +58,8 @@ async function fetchJson(url: string, init?: RequestInit): Promise<{ status: num
 }
 
 /** Mount a standalone server + seed a team/room with two joined members. */
-async function mountServer(home: string): Promise<{ server: FleetTeamsUiServer; base: string }> {
-  const server = new FleetTeamsUiServer({ port: 0, home })
+async function mountServer(home: string): Promise<{ server: FleetTeamsUiServer; base: string; authHeaders: Record<string, string> }> {
+  const server = new FleetTeamsUiServer({ port: 0, home, authActor: 'agent-a' })
   await server.listen()
   const service = server.service
   const team = service.createTeam({ name: 'builders' }, 'agent-a')
@@ -67,7 +67,11 @@ async function mountServer(home: string): Promise<{ server: FleetTeamsUiServer; 
   const room = service.createRoom({ teamId: team.id, name: 'ops' }, 'agent-a')
   service.joinRoom(room.id, 'agent-a')
   service.joinRoom(room.id, 'agent-b')
-  return { server, base: `http://127.0.0.1:${server.port}` }
+  return {
+    server,
+    base: `http://127.0.0.1:${server.port}`,
+    authHeaders: { authorization: `Bearer ${server.authToken}` },
+  }
 }
 
 async function main(): Promise<void> {
@@ -97,15 +101,15 @@ async function main(): Promise<void> {
       senderBadge('stranger', undefined).name === 'stranger' && senderBadge('stranger', undefined).role === 'agent')
 
     // Through the API: a posted message renders with the sender badge.
-    const { server, base } = await mountServer(home)
+    const { server, base, authHeaders } = await mountServer(home)
     const roomId = server.service.listRooms()[0]!.id
     const posted = await fetchJson(`${base}/api/rooms/${roomId}/post`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ actor: 'agent-a', body: 'hello from alice' }),
+      headers: { ...authHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ body: 'hello from alice' }),
     })
     assertPass('composer posts as the chosen actor (grant-checked)', posted.status === 200 && posted.body.ok === true)
-    const thread = await fetchJson(`${base}/api/rooms/${roomId}/messages`)
+    const thread = await fetchJson(`${base}/api/rooms/${roomId}/messages`, { headers: authHeaders })
     assertPass('the thread carries the message with a resolved sender badge',
       thread.status === 200
         && thread.body.messages.some((m: any) => m.body === 'hello from alice' && m.sender.name === 'Alice' && m.sender.role === 'lead' && m.sender.agentId === 'agent-a'),
@@ -122,14 +126,14 @@ async function main(): Promise<void> {
     ])
 
     // First server instance: seed + make the dialog changes.
-    const { server, base } = await mountServer(home)
+    const { server, base, authHeaders } = await mountServer(home)
     const roomId = server.service.listRooms()[0]!.id
 
     // Rename the room (UI-layer overlay — fleet-teams has no rename seam).
     const renamed = await fetchJson(`${base}/api/rooms/${roomId}/settings`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ actor: 'agent-a', displayName: 'ops-hub' }),
+      headers: { ...authHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ displayName: 'ops-hub' }),
     })
     assertPass('settings rename persists via the UI-layer overlay',
       renamed.status === 200 && renamed.body.overlay.displayName === 'ops-hub', JSON.stringify(renamed.body))
@@ -137,8 +141,8 @@ async function main(): Promise<void> {
     // Change a grant: revoke agent-b's post grant (fleet-teams team model).
     const grantChanged = await fetchJson(`${base}/api/rooms/${roomId}/settings`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ actor: 'agent-a', overrides: { 'agent-b': { post: false } } }),
+      headers: { ...authHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ overrides: { 'agent-b': { post: false } } }),
     })
     assertPass('settings grant change persists via fleet-teams (teams.json)',
       grantChanged.status === 200 && grantChanged.body.grantsUpdated === true
@@ -148,8 +152,8 @@ async function main(): Promise<void> {
     // Archive the room.
     const archived = await fetchJson(`${base}/api/rooms/${roomId}/settings`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ actor: 'agent-a', archived: true }),
+      headers: { ...authHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ archived: true }),
     })
     assertPass('settings archive persists via the UI-layer overlay',
       archived.status === 200 && archived.body.overlay.archived === true, JSON.stringify(archived.body))
@@ -157,17 +161,18 @@ async function main(): Promise<void> {
     // Compose a message before the restart (must survive too).
     const preRestart = await fetchJson(`${base}/api/rooms/${roomId}/post`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ actor: 'agent-a', body: 'pre-restart note' }),
+      headers: { ...authHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ body: 'pre-restart note' }),
     })
     assertPass('the pre-restart composer post succeeds', preRestart.status === 200 && preRestart.body.ok === true,
       JSON.stringify(preRestart.body))
     await server.close()
 
     // RESTART: a fresh server over the SAME durable dirs.
-    const server2 = new FleetTeamsUiServer({ port: 0, home })
+    const server2 = new FleetTeamsUiServer({ port: 0, home, authActor: 'agent-a' })
     await server2.listen()
     const base2 = `http://127.0.0.1:${server2.port}`
+    const authHeaders2 = { authorization: `Bearer ${server2.authToken}` }
     const roomAfter = server2.service.getRoom(roomId)
     assertPass('restart reloads teams.json — the room + membership + grant change survive',
       roomAfter !== undefined
@@ -175,14 +180,14 @@ async function main(): Promise<void> {
         && server2.service.effectiveGrants('agent-b', roomId).post === false,
       JSON.stringify(roomAfter))
 
-    const detail = await fetchJson(`${base2}/api/rooms/${roomId}`)
+    const detail = await fetchJson(`${base2}/api/rooms/${roomId}`, { headers: authHeaders2 })
     assertPass('restart reloads the overlay — rename + archive survive',
       detail.status === 200
         && detail.body.overlay.displayName === 'ops-hub'
         && detail.body.overlay.archived === true,
       JSON.stringify(detail.body.overlay))
 
-    const thread2 = await fetchJson(`${base2}/api/rooms/${roomId}/messages`)
+    const thread2 = await fetchJson(`${base2}/api/rooms/${roomId}/messages`, { headers: authHeaders2 })
     assertPass('restart keeps the room memory — the pre-restart post survives',
       thread2.status === 200
         && thread2.body.messages.some((m: any) => m.body === 'pre-restart note' && m.sender.name === 'Alice'),
@@ -191,8 +196,8 @@ async function main(): Promise<void> {
     // The restarted service is still fully functional (composer works).
     const posted2 = await fetchJson(`${base2}/api/rooms/${roomId}/post`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ actor: 'agent-a', body: 'still alive after restart' }),
+      headers: { ...authHeaders2, 'content-type': 'application/json' },
+      body: JSON.stringify({ body: 'still alive after restart' }),
     })
     assertPass('the restarted composer keeps posting (grant-checked)',
       posted2.status === 200 && posted2.body.ok === true && posted2.body.sender.name === 'Alice',
@@ -204,7 +209,7 @@ async function main(): Promise<void> {
   {
     const home = mkdtempSync(join(tmpdir(), 'teams-ui-http-'))
     seedProfiles(home, [{ agentId: 'agent-a', name: 'Alice', role: 'lead' }])
-    const { server, base } = await mountServer(home)
+    const { server, base, authHeaders } = await mountServer(home)
 
     const page = await fetch(base, { cache: 'no-store' })
     assertPass('GET / → 200 text/html (the rooms page)',
@@ -218,19 +223,19 @@ async function main(): Promise<void> {
       health.status === 200 && health.body.ok === true && health.body.rooms === 1 && health.body.teams === 1,
       JSON.stringify(health.body))
 
-    const profiles = await fetchJson(`${base}/api/profiles`)
+    const profiles = await fetchJson(`${base}/api/profiles`, { headers: authHeaders })
     assertPass('GET /api/profiles → the fleet-agent registry',
       profiles.status === 200 && profiles.body.count === 1 && profiles.body.profiles[0]!.name === 'Alice',
       JSON.stringify(profiles.body))
 
-    const rooms = await fetchJson(`${base}/api/rooms`)
+    const rooms = await fetchJson(`${base}/api/rooms`, { headers: authHeaders })
     assertPass('GET /api/rooms → teams + rooms with member grants + senders',
       rooms.status === 200
         && rooms.body.teams[0]!.rooms.length === 1
         && rooms.body.teams[0]!.rooms[0]!.senders['agent-a'] !== undefined,
       JSON.stringify(rooms.body.teams))
 
-    const detail = await fetchJson(`${base}/api/rooms/${server.service.listRooms()[0]!.id}`)
+    const detail = await fetchJson(`${base}/api/rooms/${server.service.listRooms()[0]!.id}`, { headers: authHeaders })
     assertPass('room detail exposes memory + scope + grants + linked tasks',
       detail.status === 200
         && typeof detail.body.memoryContent === 'string'

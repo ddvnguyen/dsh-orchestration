@@ -27,3 +27,6 @@ jobs:
 
       - name: Run dsh-services smoke tests
         run: npx tsx tests/services-smoke.ts
+
+      - name: Run HTTP security middleware tests
+        run: npx tsx tests/http-security-smoke.ts

@@ -35,6 +35,7 @@ import type { WebServer } from '@deepseek-ai/dsh-host-webserver'
 import { join } from 'node:path'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import type { ScheduleCadence, ScheduleRecord } from '../../../src/types.ts'
+import type { ConnectionAdmitter } from '../../../src/http-security.ts'
 import { getRosterProfile } from '../../../team/roster.ts'
 import { FleetAgentService, type FleetSignedEvent, type FleetAgentConfig, type FleetProfilePatch, resolveAgentPreset } from './service.ts'
 import { createAdminHandlers } from './server.ts'
@@ -95,10 +96,19 @@ export function apply(ctx: Context, config: Config): void {
   // by the web-app bundle.
   const webServer = ctx.get('webServer') as WebServer | undefined
   if (webServer !== undefined) {
-    const handlers = createAdminHandlers(agent, undefined, {
-      svc: 'fleet-agent',
-      storeDir: join(config.home ?? resolveDshHome(), 'fleet'),
-    })
+    const storeDir = join(config.home ?? resolveDshHome(), 'fleet')
+    const connection = ctx.get('connection') as ConnectionAdmitter | undefined
+    const handlers = createAdminHandlers(
+      agent,
+      undefined,
+      { svc: 'fleet-agent', storeDir },
+      {
+        storeDir,
+        bindHost: webServer.host,
+        protocol: webServer.protocol,
+        connection,
+      },
+    )
     const disposers: Array<() => void> = [
       webServer.register({ kind: 'prefix', path: '/admin', handler: handlers.index }),
       webServer.register({ kind: 'prefix', path: '/api/agents', handler: handlers.api }),

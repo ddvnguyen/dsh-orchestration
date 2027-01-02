@@ -27,6 +27,7 @@ import z from '@deepseek-ai/schemastery'
 import type { WebServer } from '@deepseek-ai/dsh-host-webserver'
 import { join } from 'node:path'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
+import type { ConnectionAdmitter } from '../../../src/http-security.ts'
 import { createTeamsUiHandlers } from './server.ts'
 import { ProfileStore } from './identity.ts'
 import { TeamsUiOverlay } from './overlay.ts'
@@ -65,11 +66,19 @@ export function apply(ctx: Context, config: Config): void {
   const pageHtml = teamsUiPageHtml('/fleet-teams-ui')
 
   if (deps.teams !== undefined && deps.webServer !== undefined) {
+    const storeDir = join(config.home ?? resolveDshHome(), 'fleet')
+    const connection = ctx.get('connection') as ConnectionAdmitter | undefined
     const handlers = createTeamsUiHandlers(
       { teams: deps.teams, overlay, profiles },
       pageHtml,
       '/fleet-teams-ui',
-      { svc: 'fleet-teams-ui', storeDir: join(config.home ?? resolveDshHome(), 'fleet') },
+      { svc: 'fleet-teams-ui', storeDir },
+      {
+        storeDir,
+        bindHost: deps.webServer.host,
+        protocol: deps.webServer.protocol,
+        connection,
+      },
     )
     const disposers: Array<() => void> = [
       deps.webServer.register({ kind: 'prefix', path: '/fleet-teams-ui', handler: handlers.index }),

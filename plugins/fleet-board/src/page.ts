@@ -178,9 +178,26 @@ export const FLEET_BOARD_PAGE_HTML = `<!doctype html>
 
   function setStatus(text) { document.getElementById('statusline').textContent = text }
 
+  function authHeaders() {
+    var headers = {}
+    var m = /(?:^|[#&])token=([^&]+)/.exec(window.location.hash || '')
+    var token = ''
+    if (m) {
+      try {
+        token = decodeURIComponent(m[1])
+        window.sessionStorage.setItem('fleet_http_token', token)
+        window.history.replaceState(null, '', window.location.pathname + window.location.search)
+      } catch (_e) { /* ignore storage errors */ }
+    } else {
+      try { token = window.sessionStorage.getItem('fleet_http_token') || '' } catch (_e) { token = '' }
+    }
+    if (token) headers['authorization'] = 'Bearer ' + token
+    return headers
+  }
+
   function load(query) {
     refreshing = true
-    fetch('/events' + query, { cache: 'no-store' })
+    fetch('/events' + query, { cache: 'no-store', credentials: 'same-origin', headers: authHeaders() })
       .then(function (r) {
         if (!r.ok) throw new Error('HTTP ' + r.status)
         return r.json()

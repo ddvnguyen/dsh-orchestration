@@ -39,6 +39,13 @@ import { Context } from '@deepseek-ai/cordis'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { withMountPrefix } from '../../../src/family-mount.ts'
 import { withRequestLog, type RequestLogTarget } from '../../../src/request-log.ts'
+import {
+  getAuthenticatedActor,
+  resolveFleetAuthToken,
+  withHttpSecurity,
+  writeSecureJson,
+  type HttpSecurityOptions,
+} from '../../../src/http-security.ts'
 import { settingsPageHtml } from './page.ts'
 import { createSettingsDeps, resumeSeam, archiveSeam, executeSeam, type SettingsDeps } from './service.ts'
 import type { FleetAgentProfile } from '../../fleet-agent/src/service.ts'
@@ -67,29 +74,48 @@ export function createSettingsHandlers(
   pageHtml = settingsPageHtml('/api'),
   mountPath = '',
   log?: RequestLogTarget,
+  security?: HttpSecurityOptions,
 ): SettingsHandlers {
-  const wrap = <T extends (req: IncomingMessage, res: ServerResponse) => void | Promise<void>>(handler: T): T =>
-    log === undefined ? handler : withRequestLog(log.svc, log.storeDir, handler)
+  const secBase: HttpSecurityOptions = {
+    ...(log !== undefined ? { storeDir: log.storeDir } : {}),
+    ...security,
+  }
+  const wrap = <T extends (req: IncomingMessage, res: ServerResponse) => void | Promise<void>>(
+    secOpts: HttpSecurityOptions,
+    handler: T,
+  ): T => {
+    const secured = withHttpSecurity(secOpts, handler)
+    return log === undefined ? secured : withRequestLog(log.svc, log.storeDir, secured)
+  }
   return {
-    index: wrap((_req, res) => {
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
-      res.end(pageHtml)
-    }),
-    health: wrap((_req, res) => {
-      writeJson(res, 200, {
-        ok: true,
-        service: 'fleet-settings',
-        sessionsRoot: deps.ledger.sessionsRoot,
-        overlay: deps.overlay.path,
-        agents: deps.agents.listProfiles().length,
-        teams: deps.teams.listTeams().length,
-        budgets: deps.budgets.list().length,
-        dshWebBaseUrl: deps.dshWebBaseUrl ?? null,
-      })
-    }),
-    api: wrap(withMountPrefix(mountPath, (req, res) => {
-      void dispatchApi(req, res, deps)
-    })),
+    index: wrap(
+      { ...secBase, requireAuth: false, requireJsonOnWrite: false, allowTokenCookieExchange: true },
+      (_req, res) => {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+        res.end(pageHtml)
+      },
+    ),
+    health: wrap(
+      { ...secBase, requireAuth: false, requireJsonOnWrite: false },
+      (req, res) => {
+        writeJson(res, 200, {
+          ok: true,
+          service: 'fleet-settings',
+          sessionsRoot: deps.ledger.sessionsRoot,
+          overlay: deps.overlay.path,
+          agents: deps.agents.listProfiles().length,
+          teams: deps.teams.listTeams().length,
+          budgets: deps.budgets.list().length,
+          dshWebBaseUrl: deps.dshWebBaseUrl ?? null,
+        }, req)
+      },
+    ),
+    api: wrap(
+      { ...secBase, requireAuth: true, requireJsonOnWrite: true },
+      withMountPrefix(mountPath, (req, res) => {
+        void dispatchApi(req, res, deps)
+      }),
+    ),
   }
 }
 
@@ -155,14 +181,14 @@ async function dispatchApi(req: IncomingMessage, res: ServerResponse, deps: Sett
       if (req.method !== 'POST') return methodNotAllowed(res, req.method)
       const body = await readJsonBody(req)
       const roomId = decodeURIComponent(roomSettingsMatch[2]!)
-      writeJson(res, 200, roomSettings(deps, roomId, body))
+      writeJson(res, 200, roomSettings(deps, roomId, body, getAuthenticatedActor(req)), req)
       return
     }
 
     // ---- budgets ----
     if (pathname === '/api/budgets') {
       if (req.method === 'GET') {
-        writeJson(res, 200, { ok: true, ...deps.budgets.status() })
+        writeJson(res, 200, { ok: true, ...deps.budgets.status() }, req)
         return
       }
       if (req.method === 'POST') {
@@ -175,11 +201,11 @@ async function dispatchApi(req: IncomingMessage, res: ServerResponse, deps: Sett
             cap,
             ...(typeof body?.unit === 'string' ? { unit: body.unit as 'tokens' | 'cost' } : {}),
             ...(typeof body?.owner === 'string' && (body.owner as string).length > 0 ? { owner: body.owner as string } : {}),
-          }, requireString(body, 'actor'))
-          writeJson(res, 200, { ok: true, budget })
+          }, getAuthenticatedActor(req))
+          writeJson(res, 200, { ok: true, budget }, req)
           return
         } catch (error) {
-          writeJson(res, 400, { ok: false, error: error instanceof Error ? error.message : String(error) })
+          writeJson(res, 400, { ok: false, error: error instanceof Error ? error.message : String(error) }, req)
         }
         return
       }
@@ -189,7 +215,7 @@ async function dispatchApi(req: IncomingMessage, res: ServerResponse, deps: Sett
     // ---- policy ----
     if (pathname === '/api/policy') {
       if (req.method === 'GET') {
-        writeJson(res, 200, { ok: true, ...deps.policy.status() })
+        writeJson(res, 200, { ok: true, ...deps.policy.status() }, req)
         return
       }
       if (req.method === 'POST') {
@@ -199,11 +225,11 @@ async function dispatchApi(req: IncomingMessage, res: ServerResponse, deps: Sett
           const scope = body?.scope === 'identity'
             ? { kind: 'identity' as const, agentId: requireString(body, 'agentId') }
             : { kind: 'context' as const }
-          const effective = deps.policy.setPosture(scope, posture as never, requireString(body, 'actor'))
-          writeJson(res, 200, { ok: true, posture: effective, scope })
+          const effective = deps.policy.setPosture(scope, posture as never, getAuthenticatedActor(req))
+          writeJson(res, 200, { ok: true, posture: effective, scope }, req)
           return
         } catch (error) {
-          writeJson(res, 400, { ok: false, error: error instanceof Error ? error.message : String(error) })
+          writeJson(res, 400, { ok: false, error: error instanceof Error ? error.message : String(error) }, req)
         }
         return
       }
@@ -369,8 +395,8 @@ function roomSettings(
   deps: SettingsDeps,
   roomId: string,
   body: Record<string, unknown> | undefined,
+  actor: string,
 ): { ok: boolean; room: unknown; grantsUpdated: boolean } {
-  const actor = requireString(body, 'actor')
   const room = deps.teams.getRoom(roomId)
   if (room === undefined) throw new Error(`fleet-settings: room "${roomId}" not found`)
 
@@ -448,13 +474,8 @@ function requirePositiveNumber(body: Record<string, unknown> | undefined, key: s
   return value
 }
 
-function writeJson(res: ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'cache-control': 'no-store',
-    'access-control-allow-origin': '*',
-  })
-  res.end(JSON.stringify(body))
+function writeJson(res: ServerResponse, status: number, body: unknown, req?: IncomingMessage): void {
+  writeSecureJson(res, status, body, req)
 }
 
 function methodNotAllowed(res: ServerResponse, method: string | undefined): void {
@@ -504,6 +525,16 @@ export interface FleetSettingsServerConfig {
   home?: string
   /** Base URL of the dsh web gateway (resume/archive execution). */
   dshWebBaseUrl?: string
+  /** Explicit bearer auth token (defaults to FLEET_HTTP_TOKEN or `<home>/fleet/http-token`). */
+  authToken?: string
+  /** Default actor identity bound to `authToken`. */
+  authActor?: string
+  /** Optional map of bearer tokens to bound actor identities. */
+  tokenActors?: Readonly<Record<string, string>>
+  /** Non-loopback authorities accepted by the Host fence. */
+  trustedHosts?: readonly string[]
+  /** Explicit trusted origin allowlist for CORS (never `*`). */
+  allowedOrigins?: readonly string[]
 }
 
 /**
@@ -515,6 +546,7 @@ export class FleetSettingsServer {
   private readonly deps: SettingsDeps
   private readonly handlers: SettingsHandlers
   private readonly server: ReturnType<typeof createServer>
+  private readonly resolvedAuthToken: string
   private listenedPort = 0
   private closed = false
 
@@ -524,24 +556,42 @@ export class FleetSettingsServer {
   constructor(config: FleetSettingsServerConfig = {}) {
     const pageHtml = settingsPageHtml('/api')
     const home = config.home ?? resolveDshHome()
+    const storeDir = join(home, 'fleet')
     this.deps = createSettingsDeps({ home, dshWebBaseUrl: config.dshWebBaseUrl })
     this.configHost = config.host ?? process.env.FLEET_SETTINGS_HOST ?? '127.0.0.1'
     const explicit = config.port ?? Number(process.env.FLEET_SETTINGS_PORT ?? '3094')
     this.configPort = Number.isFinite(explicit) ? explicit : 3094
-    this.handlers = createSettingsHandlers(this.deps, pageHtml, '', {
-      svc: 'fleet-settings',
-      storeDir: join(home, 'fleet'),
-    })
+    this.resolvedAuthToken = resolveFleetAuthToken({ token: config.authToken, storeDir }).token
+    this.handlers = createSettingsHandlers(
+      this.deps,
+      pageHtml,
+      '',
+      { svc: 'fleet-settings', storeDir },
+      {
+        authToken: this.resolvedAuthToken,
+        authActor: config.authActor,
+        tokenActors: config.tokenActors,
+        storeDir,
+        bindHost: this.configHost,
+        trustedHosts: config.trustedHosts,
+        allowedOrigins: config.allowedOrigins,
+      },
+    )
     this.server = createServer((req, res) => {
       this.dispatch(req, res).catch((error: unknown) => {
         if (!res.headersSent) {
-          writeJson(res, 500, { ok: false, error: error instanceof Error ? error.message : String(error) })
+          writeJson(res, 500, { ok: false, error: error instanceof Error ? error.message : String(error) }, req)
         } else {
           res.destroy()
         }
       })
     })
     this.server.on('error', (error) => { this.onError(error) })
+  }
+
+  /** The active per-install bearer auth token for standalone requests. */
+  get authToken(): string {
+    return this.resolvedAuthToken
   }
 
   /** The live settings dep set backing this server (surface for tests). */

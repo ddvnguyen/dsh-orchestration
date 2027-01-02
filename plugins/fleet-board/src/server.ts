@@ -16,6 +16,12 @@ import { createServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { dirname } from 'node:path'
 import { withRequestLog, type RequestLogTarget } from '../../../src/request-log.ts'
+import {
+  resolveFleetAuthToken,
+  withHttpSecurity,
+  writeSecureJson,
+  type HttpSecurityOptions,
+} from '../../../src/http-security.ts'
 import { FLEET_BOARD_PAGE_HTML } from './page.ts'
 import {
   summarizeEvent,
@@ -66,41 +72,59 @@ export function createBoardHandlers(
   feed: FleetBoardFeed,
   pageHtml = FLEET_BOARD_PAGE_HTML,
   log?: RequestLogTarget,
+  security?: HttpSecurityOptions,
 ): FleetBoardHandlers {
-  const wrap = <T extends (req: IncomingMessage, res: ServerResponse) => void | Promise<void>>(handler: T): T =>
-    log === undefined ? handler : withRequestLog(log.svc, log.storeDir, handler)
+  const secBase: HttpSecurityOptions = {
+    ...(log !== undefined ? { storeDir: log.storeDir } : {}),
+    ...security,
+  }
+  const wrap = <T extends (req: IncomingMessage, res: ServerResponse) => void | Promise<void>>(
+    secOpts: HttpSecurityOptions,
+    handler: T,
+  ): T => {
+    const secured = withHttpSecurity(secOpts, handler)
+    return log === undefined ? secured : withRequestLog(log.svc, log.storeDir, secured)
+  }
   return {
-    events: wrap((req, res) => {
-      feed.refresh()
-      const query = parseFleetBoardQuery(req.url?.split('?')[1] ?? '')
-      const events = feed.read({
-        type: query.type,
-        scope: validScope(query.scope),
-        actor: query.actor,
-        originKind: query.originKind,
-        since: query.since,
-        limit: query.limit,
-      }).map(withSummary)
-      writeJson(res, 200, {
-        count: events.length,
-        lastSeq: feed.lastSeq(),
-        events,
-      })
-    }),
-    health: wrap((_req, res) => {
-      feed.refresh()
-      writeJson(res, 200, {
-        ok: true,
-        service: 'fleet-board',
-        store: feed.path,
-        events: feed.read().length,
-        lastSeq: feed.lastSeq(),
-      })
-    }),
-    index: wrap((_req, res) => {
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
-      res.end(pageHtml)
-    }),
+    events: wrap(
+      { ...secBase, requireAuth: true, requireJsonOnWrite: true },
+      (req, res) => {
+        feed.refresh()
+        const query = parseFleetBoardQuery(req.url?.split('?')[1] ?? '')
+        const events = feed.read({
+          type: query.type,
+          scope: validScope(query.scope),
+          actor: query.actor,
+          originKind: query.originKind,
+          since: query.since,
+          limit: query.limit,
+        }).map(withSummary)
+        writeJson(res, 200, {
+          count: events.length,
+          lastSeq: feed.lastSeq(),
+          events,
+        }, req)
+      },
+    ),
+    health: wrap(
+      { ...secBase, requireAuth: false, requireJsonOnWrite: false },
+      (req, res) => {
+        feed.refresh()
+        writeJson(res, 200, {
+          ok: true,
+          service: 'fleet-board',
+          events: feed.read().length,
+          lastSeq: feed.lastSeq(),
+        }, req)
+      },
+    ),
+    index: wrap(
+      { ...secBase, requireAuth: false, requireJsonOnWrite: false, allowTokenCookieExchange: true },
+      (_req, res) => {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+        res.end(pageHtml)
+      },
+    ),
   }
 }
 
@@ -123,13 +147,8 @@ function parsePositiveInt(value: string): number | undefined {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined
 }
 
-function writeJson(res: ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'cache-control': 'no-store',
-    'access-control-allow-origin': '*',
-  })
-  res.end(JSON.stringify(body))
+function writeJson(res: ServerResponse, status: number, body: unknown, req?: IncomingMessage): void {
+  writeSecureJson(res, status, body, req)
 }
 
 /** Standalone server configuration (the `fleet-board-server` bin). */
@@ -142,6 +161,12 @@ export interface FleetBoardServerConfig {
   storeDir?: string
   /** Bus store file name override. */
   storeFile?: string
+  /** Explicit bearer auth token (defaults to FLEET_HTTP_TOKEN or `<storeDir>/http-token`). */
+  authToken?: string
+  /** Non-loopback authorities accepted by the Host fence. */
+  trustedHosts?: readonly string[]
+  /** Explicit trusted origin allowlist for CORS (never `*`). */
+  allowedOrigins?: readonly string[]
 }
 
 /**
@@ -153,6 +178,7 @@ export class FleetBoardServer {
   private readonly handlers: FleetBoardHandlers
   private readonly feed: FleetBoardFeed
   private readonly server: ReturnType<typeof createServer>
+  private readonly resolvedAuthToken: string
   private listenedPort = 0
   private closed = false
 
@@ -165,20 +191,35 @@ export class FleetBoardServer {
     const explicit = config.port ?? Number(process.env.FLEET_BOARD_PORT ?? '3090')
     this.configPort = Number.isFinite(explicit) ? explicit : 3090
     this.feed = new FleetBoardFeed({ storeDir: config.storeDir, storeFile: config.storeFile })
-    this.handlers = createBoardHandlers(this.feed, undefined, {
-      svc: 'fleet-board',
-      storeDir: dirname(this.feed.path),
-    })
+    const storeDir = dirname(this.feed.path)
+    this.resolvedAuthToken = resolveFleetAuthToken({ token: config.authToken, storeDir }).token
+    this.handlers = createBoardHandlers(
+      this.feed,
+      undefined,
+      { svc: 'fleet-board', storeDir },
+      {
+        authToken: this.resolvedAuthToken,
+        storeDir,
+        bindHost: this.configHost,
+        trustedHosts: config.trustedHosts,
+        allowedOrigins: config.allowedOrigins,
+      },
+    )
     this.server = createServer((req, res) => {
       this.dispatch(req, res).catch((error: unknown) => {
         if (!res.headersSent) {
-          writeJson(res, 500, { ok: false, error: error instanceof Error ? error.message : String(error) })
+          writeJson(res, 500, { ok: false, error: error instanceof Error ? error.message : String(error) }, req)
         } else {
           res.destroy()
         }
       })
     })
     this.server.on('error', (error) => { this.onError(error) })
+  }
+
+  /** The active per-install bearer auth token for standalone requests. */
+  get authToken(): string {
+    return this.resolvedAuthToken
   }
 
   /** The resolved store path (surface for tests/status). */

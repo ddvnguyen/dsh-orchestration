@@ -33,6 +33,7 @@ import z from '@deepseek-ai/schemastery'
 import type { WebServer } from '@deepseek-ai/dsh-host-webserver'
 import { join } from 'node:path'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
+import type { ConnectionAdmitter } from '../../../src/http-security.ts'
 import { createSettingsHandlers } from './server.ts'
 import { createSettingsDeps } from './service.ts'
 import { SessionLedger } from './sessions.ts'
@@ -99,10 +100,20 @@ export function apply(ctx: Context, config: Config): void {
 
   if (deps.webServer !== undefined) {
     const pageHtml = settingsPageHtml('/fleet-settings/api')
-    const handlers = createSettingsHandlers(service, pageHtml, '/fleet-settings', {
-      svc: 'fleet-settings',
-      storeDir: join(config.home ?? resolveDshHome(), 'fleet'),
-    })
+    const storeDir = join(config.home ?? resolveDshHome(), 'fleet')
+    const connection = ctx.get('connection') as ConnectionAdmitter | undefined
+    const handlers = createSettingsHandlers(
+      service,
+      pageHtml,
+      '/fleet-settings',
+      { svc: 'fleet-settings', storeDir },
+      {
+        storeDir,
+        bindHost: deps.webServer.host,
+        protocol: deps.webServer.protocol,
+        connection,
+      },
+    )
     const disposers: Array<() => void> = [
       deps.webServer.register({ kind: 'prefix', path: '/fleet-settings', handler: handlers.index }),
       deps.webServer.register({ kind: 'prefix', path: '/fleet-settings/health', handler: handlers.health }),

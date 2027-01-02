@@ -47,12 +47,15 @@ function cliCapture(): CliCapture {
   return capture
 }
 
-async function fetchText(url: string): Promise<{ status: number; text: string; headers: Record<string, string | undefined> }> {
-  const response = await fetch(url)
+async function fetchText(
+  url: string,
+  headers?: Record<string, string>,
+): Promise<{ status: number; text: string; headers: Record<string, string | undefined> }> {
+  const response = await fetch(url, headers ? { headers } : undefined)
   const text = await response.text()
-  const headers: Record<string, string | undefined> = {}
-  response.headers.forEach((value, key) => { headers[key] = value })
-  return { status: response.status, text, headers }
+  const resHeaders: Record<string, string | undefined> = {}
+  response.headers.forEach((value, key) => { resHeaders[key] = value })
+  return { status: response.status, text, headers: resHeaders }
 }
 
 async function main(): Promise<void> {
@@ -167,7 +170,9 @@ async function main(): Promise<void> {
     try {
       const base = `http://127.0.0.1:${server.port}`
 
-      const eventsRes = await fetchText(`${base}/events?limit=3&scope=team`)
+      const eventsRes = await fetchText(`${base}/events?limit=3&scope=team`, {
+        authorization: `Bearer ${server.authToken}`,
+      })
       const body = JSON.parse(eventsRes.text) as { count: number; events: Array<{ summary: { intent: string } }>; lastSeq: number }
       assertPass('GET /events → 200 with the feed', eventsRes.status === 200 && body.count === 2 && body.lastSeq === 4, eventsRes.text.slice(0, 120))
       assertPass('GET /events events carry the intent summary', typeof body.events[0]!.summary.intent === 'string')

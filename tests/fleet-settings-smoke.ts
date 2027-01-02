@@ -170,10 +170,11 @@ async function main(): Promise<void> {
     const server = new FleetSettingsServer({ port: 0, home, dshWebBaseUrl: gateway.base })
     await server.listen()
     const base = `http://127.0.0.1:${server.port}`
+    const auth = { authorization: `Bearer ${server.authToken}` }
 
     const resumed = await fetchJson(`${base}/api/sessions/sess-run/resume`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { ...auth, 'content-type': 'application/json' },
       body: JSON.stringify({ text: 'go on' }),
     })
     assertPass('resume returns the session.prompt seam payload',
@@ -211,10 +212,11 @@ async function main(): Promise<void> {
     const server = new FleetSettingsServer({ port: 0, home, dshWebBaseUrl: gateway.base })
     await server.listen()
     const base = `http://127.0.0.1:${server.port}`
+    const auth = { authorization: `Bearer ${server.authToken}` }
 
     const archived = await fetchJson(`${base}/api/sessions/sess-done/archive`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { ...auth, 'content-type': 'application/json' },
       body: JSON.stringify({ archived: true }),
     })
     assertPass('archive marks the session via the overlay + fires the workspace.archiveSession seam',
@@ -228,7 +230,7 @@ async function main(): Promise<void> {
       hostArchive !== undefined && hostArchive.payload.sessionId === 'sess-done',
       JSON.stringify(hostArchive))
 
-    const list = await fetchJson(`${base}/api/sessions`)
+    const list = await fetchJson(`${base}/api/sessions`, { headers: auth })
     assertPass('the archived session is flagged in the session list',
       list.status === 200
         && list.body.sessions.some((s: any) => s.id === 'sess-done' && s.archived === true)
@@ -240,14 +242,15 @@ async function main(): Promise<void> {
     const server2 = new FleetSettingsServer({ port: 0, home })
     await server2.listen()
     const base2 = `http://127.0.0.1:${server2.port}`
-    const list2 = await fetchJson(`${base2}/api/sessions`)
+    const auth2 = { authorization: `Bearer ${server2.authToken}` }
+    const list2 = await fetchJson(`${base2}/api/sessions`, { headers: auth2 })
     assertPass('the archive marker persists across a page-server restart',
       list2.status === 200 && list2.body.sessions.some((s: any) => s.id === 'sess-done' && s.archived === true),
       JSON.stringify(list2.body.archived))
 
     const restored = await fetchJson(`${base2}/api/sessions/sess-done/archive`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { ...auth2, 'content-type': 'application/json' },
       body: JSON.stringify({ archived: false }),
     })
     assertPass('restore removes the archive marker',
@@ -271,11 +274,12 @@ async function main(): Promise<void> {
     const server1 = new FleetSettingsServer({ port: 0, home })
     await server1.listen()
     const base1 = `http://127.0.0.1:${server1.port}`
+    const auth1 = { authorization: `Bearer ${server1.authToken}` }
 
     const budgetSet = await fetchJson(`${base1}/api/budgets`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ actor: 'test', scope: { kind: 'global' }, cap: 5000 }),
+      headers: { ...auth1, 'content-type': 'application/json' },
+      body: JSON.stringify({ scope: { kind: 'global' }, cap: 5000 }),
     })
     assertPass('a budget cap edit succeeds via /api/budgets',
       budgetSet.status === 200 && budgetSet.body.ok === true && budgetSet.body.budget.cap === 5000,
@@ -283,7 +287,7 @@ async function main(): Promise<void> {
 
     const agentEdited = await fetchJson(`${base1}/api/agents/agent-a`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { ...auth1, 'content-type': 'application/json' },
       body: JSON.stringify({ model: 'hy3-free' }),
     })
     assertPass('an agent model edit succeeds via /api/agents/:id',
@@ -296,23 +300,24 @@ async function main(): Promise<void> {
     const server2 = new FleetSettingsServer({ port: 0, home })
     await server2.listen()
     const base2 = `http://127.0.0.1:${server2.port}`
+    const auth2 = { authorization: `Bearer ${server2.authToken}` }
 
-    const budgets = await fetchJson(`${base2}/api/budgets`)
+    const budgets = await fetchJson(`${base2}/api/budgets`, { headers: auth2 })
     assertPass('the budget cap edit persists across the service restart (SQLite)',
       budgets.status === 200 && budgets.body.budgets.some((b: any) => b.cap === 5000),
       JSON.stringify(budgets.body.budgets))
 
-    const agents = await fetchJson(`${base2}/api/agents`)
+    const agents = await fetchJson(`${base2}/api/agents`, { headers: auth2 })
     assertPass('the agent model edit persists across the service restart (profiles.json)',
       agents.status === 200 && agents.body.profiles.some((p: any) => p.agentId === 'agent-a' && p.model === 'hy3-free'),
       JSON.stringify(agents.body.profiles))
 
-    const teamsRes = await fetchJson(`${base2}/api/teams`)
+    const teamsRes = await fetchJson(`${base2}/api/teams`, { headers: auth2 })
     assertPass('teams survive the restart (teams.json)',
       teamsRes.status === 200 && teamsRes.body.teams.some((t: any) => t.team.name === 'builders'),
       JSON.stringify(teamsRes.body.teams))
 
-    const policy = await fetchJson(`${base2}/api/policy`)
+    const policy = await fetchJson(`${base2}/api/policy`, { headers: auth2 })
     assertPass('policy status reads the context posture',
       policy.status === 200 && policy.body.ok === true && typeof policy.body.context === 'string',
       JSON.stringify(policy.body))
@@ -329,6 +334,7 @@ async function main(): Promise<void> {
     const server = new FleetSettingsServer({ port: 0, home })
     await server.listen()
     const base = `http://127.0.0.1:${server.port}`
+    const auth = { authorization: `Bearer ${server.authToken}` }
 
     const page = await fetch(base, { cache: 'no-store' })
     assertPass('GET / → 200 text/html (the settings page)',
@@ -344,13 +350,13 @@ async function main(): Promise<void> {
       health.status === 200 && health.body.ok === true && health.body.sessionsRoot.endsWith('sessions'),
       JSON.stringify(health.body))
 
-    const sessions = await fetchJson(`${base}/api/sessions`)
+    const sessions = await fetchJson(`${base}/api/sessions`, { headers: auth })
     assertPass('GET /api/sessions → the ledger with status + running count',
       sessions.status === 200 && sessions.body.count === 3 && sessions.body.running === 1
         && sessions.body.sessions.some((s: any) => s.id === 'sess-run' && s.status === 'running'),
       JSON.stringify(sessions.body))
 
-    const agents = await fetchJson(`${base}/api/agents`)
+    const agents = await fetchJson(`${base}/api/agents`, { headers: auth })
     assertPass('GET /api/agents → the fleet-agent registry',
       agents.status === 200 && agents.body.count === 1 && agents.body.profiles[0]!.name === 'Alice',
       JSON.stringify(agents.body))

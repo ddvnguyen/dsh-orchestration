@@ -9,6 +9,7 @@ const API_BASE = '/api/fleet'
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
+    credentials: 'same-origin',
     headers: { 'content-type': 'application/json', ...init?.headers },
   })
   if (!res.ok) {

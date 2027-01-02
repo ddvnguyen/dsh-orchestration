@@ -30,6 +30,12 @@ import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { withRequestLog, type RequestLogTarget } from '../../../src/request-log.ts'
+import {
+  resolveFleetAuthToken,
+  withHttpSecurity,
+  writeSecureJson,
+  type HttpSecurityOptions,
+} from '../../../src/http-security.ts'
 import { FLEET_ADMIN_PAGE_HTML } from './page.ts'
 import { FleetAgentService, type FleetAgentProfile } from './service.ts'
 
@@ -83,66 +89,85 @@ export function createAdminHandlers(
   agent: FleetAgentService,
   pageHtml = FLEET_ADMIN_PAGE_HTML,
   log?: RequestLogTarget,
+  security?: HttpSecurityOptions,
 ): FleetAdminHandlers {
-  const wrap = <T extends (req: IncomingMessage, res: ServerResponse) => void | Promise<void>>(handler: T): T =>
-    log === undefined ? handler : withRequestLog(log.svc, log.storeDir, handler)
+  const secBase: HttpSecurityOptions = {
+    ...(log !== undefined ? { storeDir: log.storeDir } : {}),
+    ...security,
+  }
+  const wrap = <T extends (req: IncomingMessage, res: ServerResponse) => void | Promise<void>>(
+    secOpts: HttpSecurityOptions,
+    handler: T,
+  ): T => {
+    const secured = withHttpSecurity(secOpts, handler)
+    return log === undefined ? secured : withRequestLog(log.svc, log.storeDir, secured)
+  }
   return {
-    index: wrap((_req, res) => {
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
-      res.end(pageHtml)
-    }),
-    health: wrap((_req, res) => {
-      writeJson(res, 200, {
-        ok: true,
-        service: 'fleet-agent-admin',
-        profiles: agent.listProfiles().length,
-      })
-    }),
-    api: wrap((req, res) => {
-      const pathname = new URL(req.url ?? '/', 'http://x').pathname
-      const parsed = parseAgentApiPath(pathname)
-      if (parsed === undefined) {
-        writeJson(res, 404, { ok: false, error: `not found: ${req.method ?? ''} ${pathname}` })
-        return
-      }
-      if (parsed.list) {
-        if (req.method === 'GET') {
-          const profiles = agent.listProfiles()
-          writeJson(res, 200, { count: profiles.length, profiles: profiles.map(toView) })
+    index: wrap(
+      { ...secBase, requireAuth: false, requireJsonOnWrite: false, allowTokenCookieExchange: true },
+      (_req, res) => {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+        res.end(pageHtml)
+      },
+    ),
+    health: wrap(
+      { ...secBase, requireAuth: false, requireJsonOnWrite: false },
+      (req, res) => {
+        writeJson(res, 200, {
+          ok: true,
+          service: 'fleet-agent-admin',
+          profiles: agent.listProfiles().length,
+        }, req)
+      },
+    ),
+    api: wrap(
+      { ...secBase, requireAuth: true, requireJsonOnWrite: true },
+      (req, res) => {
+        const pathname = new URL(req.url ?? '/', 'http://x').pathname
+        const parsed = parseAgentApiPath(pathname)
+        if (parsed === undefined) {
+          writeJson(res, 404, { ok: false, error: `not found: ${req.method ?? ''} ${pathname}` }, req)
           return
         }
-        if (req.method === 'POST') {
-          void readJsonBody(req).then((body) => {
-            const agentId = body?.agentId
-            if (typeof agentId !== 'string' || agentId.length === 0) {
-              writeJson(res, 400, { ok: false, error: 'POST /api/agents requires a string "agentId"' })
-              return
-            }
-            const profile = agent.register({ agentId, ...body })
-            writeJson(res, 201, { ok: true, profile: toView(profile) })
-          }).catch((error: unknown) => {
-            writeJson(res, 400, { ok: false, error: error instanceof Error ? error.message : String(error) })
-          })
+        if (parsed.list) {
+          if (req.method === 'GET') {
+            const profiles = agent.listProfiles()
+            writeJson(res, 200, { count: profiles.length, profiles: profiles.map(toView) }, req)
+            return
+          }
+          if (req.method === 'POST') {
+            void readJsonBody(req).then((body) => {
+              const agentId = body?.agentId
+              if (typeof agentId !== 'string' || agentId.length === 0) {
+                writeJson(res, 400, { ok: false, error: 'POST /api/agents requires a string "agentId"' }, req)
+                return
+              }
+              const profile = agent.register({ agentId, ...body })
+              writeJson(res, 201, { ok: true, profile: toView(profile) }, req)
+            }).catch((error: unknown) => {
+              writeJson(res, 400, { ok: false, error: error instanceof Error ? error.message : String(error) }, req)
+            })
+            return
+          }
+          writeJson(res, 405, { ok: false, error: `method not allowed: ${req.method ?? ''}` }, req)
           return
         }
-        writeJson(res, 405, { ok: false, error: `method not allowed: ${req.method ?? ''}` })
-        return
-      }
-      if (req.method !== 'POST') {
-        writeJson(res, 405, { ok: false, error: `method not allowed: ${req.method ?? ''}` })
-        return
-      }
-      void readJsonBody(req).then((body) => {
-        const { agentId, op } = parsed.route
-        let profile: FleetAgentProfile
-        if (op === 'disable') profile = agent.disable(agentId)
-        else if (op === 'enable') profile = agent.enable(agentId)
-        else profile = agent.updateProfile(agentId, pickPatch(body))
-        writeJson(res, 200, { ok: true, profile: toView(profile) })
-      }).catch((error: unknown) => {
-        writeJson(res, 400, { ok: false, error: error instanceof Error ? error.message : String(error) })
-      })
-    }),
+        if (req.method !== 'POST') {
+          writeJson(res, 405, { ok: false, error: `method not allowed: ${req.method ?? ''}` }, req)
+          return
+        }
+        void readJsonBody(req).then((body) => {
+          const { agentId, op } = parsed.route
+          let profile: FleetAgentProfile
+          if (op === 'disable') profile = agent.disable(agentId)
+          else if (op === 'enable') profile = agent.enable(agentId)
+          else profile = agent.updateProfile(agentId, pickPatch(body))
+          writeJson(res, 200, { ok: true, profile: toView(profile) }, req)
+        }).catch((error: unknown) => {
+          writeJson(res, 400, { ok: false, error: error instanceof Error ? error.message : String(error) }, req)
+        })
+      },
+    ),
   }
 }
 
@@ -177,13 +202,8 @@ function toView(profile: FleetAgentProfile): FleetAdminAgentView {
   }
 }
 
-function writeJson(res: ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'cache-control': 'no-store',
-    'access-control-allow-origin': '*',
-  })
-  res.end(JSON.stringify(body))
+function writeJson(res: ServerResponse, status: number, body: unknown, req?: IncomingMessage): void {
+  writeSecureJson(res, status, body, req)
 }
 
 /** Read + parse a small JSON request body (admin edits are tiny). */
@@ -227,6 +247,12 @@ export interface FleetAdminServerConfig {
   port?: number
   /** Override the resolved DSH_HOME (tests / non-standard $DSH_HOME). */
   home?: string
+  /** Explicit bearer auth token (defaults to FLEET_HTTP_TOKEN or `<home>/fleet/http-token`). */
+  authToken?: string
+  /** Non-loopback authorities accepted by the Host fence. */
+  trustedHosts?: readonly string[]
+  /** Explicit trusted origin allowlist for CORS (never `*`). */
+  allowedOrigins?: readonly string[]
 }
 
 /**
@@ -238,6 +264,7 @@ export class FleetAdminServer {
   private readonly agent: FleetAgentService
   private readonly handlers: FleetAdminHandlers
   private readonly server: ReturnType<typeof createServer>
+  private readonly resolvedAuthToken: string
   private listenedPort = 0
   private closed = false
 
@@ -247,21 +274,39 @@ export class FleetAdminServer {
   constructor(config: FleetAdminServerConfig = {}) {
     const ctx = new Context()
     const home = config.home ?? resolveDshHome()
+    const storeDir = join(home, 'fleet')
     this.agent = new FleetAgentService(ctx, { home })
     this.configHost = config.host ?? process.env.FLEET_AGENT_ADMIN_HOST ?? '127.0.0.1'
     const explicit = config.port ?? Number(process.env.FLEET_AGENT_ADMIN_PORT ?? '3093')
     this.configPort = Number.isFinite(explicit) ? explicit : 3093
-    this.handlers = createAdminHandlers(this.agent, undefined, { svc: 'fleet-agent', storeDir: join(home, 'fleet') })
+    this.resolvedAuthToken = resolveFleetAuthToken({ token: config.authToken, storeDir }).token
+    this.handlers = createAdminHandlers(
+      this.agent,
+      undefined,
+      { svc: 'fleet-agent', storeDir },
+      {
+        authToken: this.resolvedAuthToken,
+        storeDir,
+        bindHost: this.configHost,
+        trustedHosts: config.trustedHosts,
+        allowedOrigins: config.allowedOrigins,
+      },
+    )
     this.server = createServer((req, res) => {
       this.dispatch(req, res).catch((error: unknown) => {
         if (!res.headersSent) {
-          writeJson(res, 500, { ok: false, error: error instanceof Error ? error.message : String(error) })
+          writeJson(res, 500, { ok: false, error: error instanceof Error ? error.message : String(error) }, req)
         } else {
           res.destroy()
         }
       })
     })
     this.server.on('error', (error) => { this.onError(error) })
+  }
+
+  /** The active per-install bearer auth token for standalone requests. */
+  get authToken(): string {
+    return this.resolvedAuthToken
   }
 
   /** The live service backing this server (surface for tests). */

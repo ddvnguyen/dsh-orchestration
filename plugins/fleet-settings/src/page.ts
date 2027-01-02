@@ -94,8 +94,27 @@ function showTab(name) {
   if (name === 'budgets') loadBudgets()
   if (name === 'policy') loadPolicy()
 }
+function authHeaders(extra) {
+  const headers = Object.assign({}, extra || {})
+  const m = /(?:^|[#&])token=([^&]+)/.exec(window.location.hash || '')
+  let token = ''
+  if (m) {
+    try {
+      token = decodeURIComponent(m[1])
+      window.sessionStorage.setItem('fleet_http_token', token)
+      window.history.replaceState(null, '', window.location.pathname + window.location.search)
+    } catch {}
+  } else {
+    try { token = window.sessionStorage.getItem('fleet_http_token') || '' } catch {}
+  }
+  if (token) headers['authorization'] = 'Bearer ' + token
+  return headers
+}
+function get(path) {
+  return fetch(API + path, { credentials: 'same-origin', cache: 'no-store', headers: authHeaders() })
+}
 async function post(path, body) {
-  const res = await fetch(API + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  const res = await fetch(API + path, { method: 'POST', credentials: 'same-origin', headers: authHeaders({ 'content-type': 'application/json' }), body: JSON.stringify(body) })
   const text = await res.text()
   let json = {}
   try { json = JSON.parse(text) } catch { json = { raw: text } }
@@ -107,7 +126,7 @@ async function setStatus(line) { $('statusline').textContent = line }
 async function loadSessions() {
   setStatus('sessions: loading…')
   try {
-    const res = await fetch(API + '/sessions')
+    const res = await get('/sessions')
     const data = await res.json()
     const rows = data.sessions.map(s => \`<tr>
       <td class="mono">\${esc(s.id)}</td>
@@ -153,7 +172,7 @@ async function restoreSession(id) {
 async function loadAgents() {
   setStatus('agents: loading…')
   try {
-    const res = await fetch(API + '/agents')
+    const res = await get('/agents')
     const data = await res.json()
     const rows = data.profiles.map(a => \`<tr>
       <td class="mono">\${esc(a.agentId)}</td>
@@ -194,7 +213,7 @@ async function toggleAgent(id, enabled) {
 async function loadTeams() {
   setStatus('teams: loading…')
   try {
-    const res = await fetch(API + '/teams')
+    const res = await get('/teams')
     const data = await res.json()
     $('teams').innerHTML = data.teams.map(team => {
       const roomCards = team.rooms.map(room => \`<div class="card">
@@ -211,7 +230,7 @@ async function loadTeams() {
 async function loadBudgets() {
   setStatus('budgets: loading…')
   try {
-    const res = await fetch(API + '/budgets')
+    const res = await get('/budgets')
     const data = await res.json()
     const rows = data.budgets.map(b => \`<tr>
       <td class="mono">\${esc(b.id)}</td>
@@ -249,7 +268,7 @@ async function setBudget(event) {
 async function loadPolicy() {
   setStatus('policy: loading…')
   try {
-    const res = await fetch(API + '/policy')
+    const res = await get('/policy')
     const data = await res.json()
     const identities = Object.entries(data.identities).map(([agent, posture]) => \`<tr><td class="mono">\${esc(agent)}</td><td class="level \${posture}">\${posture}</td></tr>\`).join('')
     $('policy').innerHTML = \`<div class="card"><h3>context posture: \${data.context}</h3>

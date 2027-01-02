@@ -26,6 +26,7 @@ import z from '@deepseek-ai/schemastery'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { WebServer } from '@deepseek-ai/dsh-host-webserver'
 import { dirname } from 'node:path'
+import type { ConnectionAdmitter } from '../../../src/http-security.ts'
 import { deriveIntent, FleetBoardFeed } from './feed.ts'
 import { createBoardHandlers } from './server.ts'
 
@@ -64,7 +65,19 @@ export function apply(ctx: Context, config: Config): void {
   // webServer is only composed by the web-app bundle, never by headless.
   const webServer = ctx.get('webServer') as WebServer | undefined
   if (webServer !== undefined) {
-    const handlers = createBoardHandlers(feed, undefined, { svc: 'fleet-board', storeDir: dirname(feed.path) })
+    const storeDir = dirname(feed.path)
+    const connection = ctx.get('connection') as ConnectionAdmitter | undefined
+    const handlers = createBoardHandlers(
+      feed,
+      undefined,
+      { svc: 'fleet-board', storeDir },
+      {
+        storeDir,
+        bindHost: webServer.host,
+        protocol: webServer.protocol,
+        connection,
+      },
+    )
     const disposers: Array<() => void> = [
       webServer.register({ kind: 'exact', path: '/fleet-board/events', handler: handlers.events }),
       webServer.register({ kind: 'exact', path: '/fleet-board/health', handler: handlers.health }),
