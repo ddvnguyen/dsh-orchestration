@@ -51,6 +51,7 @@ import * as FleetBoardModule from '../plugins/fleet-board/src/index.ts'
 import * as FleetBudgetModule from '../plugins/fleet-budget/src/index.ts'
 import * as FleetPolicyModule from '../plugins/fleet-policy/src/index.ts'
 import * as FleetSettingsModule from '../plugins/fleet-settings/src/index.ts'
+import { resolveFleetAuthToken } from '../src/http-security.ts'
 
 /** The SPA marker the real web app's index.html carries (client/web boot #root). */
 const SPA_MARKER = 'id="root"'
@@ -64,8 +65,8 @@ interface HttpResponse {
 }
 
 /** Fetch + capture status/text + best-effort JSON parse (bodies, not statuses). */
-async function getBody(url: string): Promise<HttpResponse> {
-  const response = await fetch(url, { cache: 'no-store' })
+async function getBody(url: string, headers?: Record<string, string>): Promise<HttpResponse> {
+  const response = await fetch(url, { cache: 'no-store', ...(headers ? { headers } : {}) })
   const text = await response.text()
   let json: unknown
   try { json = JSON.parse(text) } catch { json = undefined }
@@ -127,6 +128,7 @@ async function main(): Promise<void> {
     res.end(SPA_INDEX)
   })
   const base = `http://127.0.0.1:${webServer.port}`
+  const authHeaders = { authorization: `Bearer ${resolveFleetAuthToken({ storeDir }).token}` }
 
   try {
     // Seed through the LIVE services the plugins composed (never a fake): one
@@ -158,7 +160,7 @@ async function main(): Promise<void> {
     assertPass('GET /admin/health → JSON ok',
       adminHealth.status === 200 && (adminHealth.json as { ok?: boolean })?.ok === true)
 
-    const agents = await getBody(`${base}/api/agents`)
+    const agents = await getBody(`${base}/api/agents`, authHeaders)
     const agentsJson = agents.json as { count?: number; profiles?: Array<{ name?: string; role?: string }> }
     assertPass('GET /api/agents → fleet JSON with the seeded profile (registry, not SPA)',
       agents.status === 200
@@ -179,14 +181,14 @@ async function main(): Promise<void> {
         && roomsPage.text.includes('fleet-teams — rooms')
         && !roomsPage.text.includes(SPA_MARKER),
       roomsPage.text.slice(0, 80))
-    const rooms = await getBody(`${base}/fleet-teams-ui/api/rooms`)
+    const rooms = await getBody(`${base}/fleet-teams-ui/api/rooms`, authHeaders)
     const roomsJson = rooms.json as { ok?: boolean; teams?: Array<{ rooms: Array<{ room: { name?: string } }> }> }
     assertPass('GET /fleet-teams-ui/api/rooms → parses + carries the seeded room (FULL url prefix-stripped by the real dispatcher)',
       rooms.status === 200
         && roomsJson.ok === true
         && (roomsJson.teams?.[0]?.rooms ?? []).some(({ room }) => room.name === 'ops'),
       rooms.text.slice(0, 160))
-    const uiProfiles = await getBody(`${base}/fleet-teams-ui/api/profiles`)
+    const uiProfiles = await getBody(`${base}/fleet-teams-ui/api/profiles`, authHeaders)
     assertPass('GET /fleet-teams-ui/api/profiles → the fleet-agent registry via the teams-ui mount',
       uiProfiles.status === 200 && (uiProfiles.json as { count?: number })?.count === 1,
       uiProfiles.text.slice(0, 120))
@@ -198,7 +200,7 @@ async function main(): Promise<void> {
         && (boardHealth.json as { ok?: boolean; service?: string })?.ok === true
         && (boardHealth.json as { service?: string })?.service === 'fleet-board',
       boardHealth.text.slice(0, 120))
-    const boardEvents = await getBody(`${base}/fleet-board/events`)
+    const boardEvents = await getBody(`${base}/fleet-board/events`, authHeaders)
     assertPass('GET /fleet-board/events → feed JSON',
       boardEvents.status === 200 && (boardEvents.json as { count?: number })?.count !== undefined,
       boardEvents.text.slice(0, 120))
@@ -210,7 +212,7 @@ async function main(): Promise<void> {
         && settingsPage.text.includes('fleet-settings')
         && !settingsPage.text.includes(SPA_MARKER),
       settingsPage.text.slice(0, 80))
-    const settingsAgents = await getBody(`${base}/fleet-settings/api/agents`)
+    const settingsAgents = await getBody(`${base}/fleet-settings/api/agents`, authHeaders)
     assertPass('GET /fleet-settings/api/agents → live fleet-agent registry (settings mount + prefix strip)',
       settingsAgents.status === 200 && (settingsAgents.json as { count?: number })?.count === 1,
       settingsAgents.text.slice(0, 120))

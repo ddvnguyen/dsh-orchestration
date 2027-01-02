@@ -44,6 +44,12 @@ import { Context } from '@deepseek-ai/cordis'
 import { withRequestLog, type RequestLogTarget } from '../../../../src/request-log.ts'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { withMountPrefix } from '../../../../src/family-mount.ts'
+import {
+  getAuthenticatedActor,
+  withHttpSecurity,
+  writeSecureJson,
+  type HttpSecurityOptions,
+} from '../../../../src/http-security.ts'
 import type { ScheduleCadence } from '../../../../src/types.ts'
 import type { ScheduleCreateInput, ScheduleUpdatePatch } from '../../../../src/schedule-service.ts'
 import { ScheduleService } from '../../../../src/schedule-service.ts'
@@ -91,25 +97,41 @@ export const WEB_UI_ACTOR = 'web-ui'
 export function createFleetSidebarHandlers(
   deps: FleetSidebarDeps,
   log?: RequestLogTarget,
+  security?: HttpSecurityOptions,
 ): FleetSidebarHandlers {
-  const wrap = <T extends (req: IncomingMessage, res: ServerResponse) => void | Promise<void>>(handler: T): T =>
-    log === undefined ? handler : withRequestLog(log.svc, log.storeDir, handler)
+  const secBase: HttpSecurityOptions = {
+    ...(log !== undefined ? { storeDir: log.storeDir } : {}),
+    ...security,
+  }
+  const wrap = <T extends (req: IncomingMessage, res: ServerResponse) => void | Promise<void>>(
+    secOpts: HttpSecurityOptions,
+    handler: T,
+  ): T => {
+    const secured = withHttpSecurity(secOpts, handler)
+    return log === undefined ? secured : withRequestLog(log.svc, log.storeDir, secured)
+  }
   return {
-    health: wrap((_req, res) => {
-      writeJson(res, 200, {
-        ok: true,
-        service: 'fleet-sidebar',
-        schedule: deps.schedule !== undefined ? 'live' : 'missing',
-        agents: deps.agents !== undefined ? 'live' : 'shadow',
-        teams: deps.teams !== undefined ? 'live' : 'shadow',
-        budgets: deps.budgets !== undefined ? 'live' : 'shadow',
-        policy: deps.policy !== undefined ? 'live' : 'shadow',
-        home: deps.home ?? '',
-      })
-    }),
-    api: wrap(withMountPrefix(API_MOUNT_PATH, (req, res) => {
-      void dispatchApi(req, res, deps)
-    })),
+    health: wrap(
+      { ...secBase, requireAuth: false, requireJsonOnWrite: false },
+      (req, res) => {
+        writeJson(res, 200, {
+          ok: true,
+          service: 'fleet-sidebar',
+          schedule: deps.schedule !== undefined ? 'live' : 'missing',
+          agents: deps.agents !== undefined ? 'live' : 'shadow',
+          teams: deps.teams !== undefined ? 'live' : 'shadow',
+          budgets: deps.budgets !== undefined ? 'live' : 'shadow',
+          policy: deps.policy !== undefined ? 'live' : 'shadow',
+          home: deps.home ?? '',
+        }, req)
+      },
+    ),
+    api: wrap(
+      { ...secBase, requireAuth: true, requireJsonOnWrite: true },
+      withMountPrefix(API_MOUNT_PATH, (req, res) => {
+        void dispatchApi(req, res, deps)
+      }),
+    ),
   }
 }
 
@@ -128,7 +150,7 @@ async function dispatchApi(req: IncomingMessage, res: ServerResponse, deps: Flee
       }
       if (req.method === 'POST') {
         const body = await readJsonBody(req)
-        void scheduleCreate(schedule, body, res)
+        void scheduleCreate(schedule, body, res, getAuthenticatedActor(req, WEB_UI_ACTOR), req)
         return
       }
       return methodNotAllowed(res, req.method)
@@ -141,25 +163,25 @@ async function dispatchApi(req: IncomingMessage, res: ServerResponse, deps: Flee
       if (req.method === 'GET') {
         const record = schedule.inspect(id)
         if (record === undefined) return notFound(res, `heartbeat "${id}"`)
-        writeJson(res, 200, { ok: true, schedule: record })
+        writeJson(res, 200, { ok: true, schedule: record }, req)
         return
       }
       if (req.method === 'PUT') {
         const body = await readJsonBody(req)
         try {
-          const record = schedule.update(id, scheduleActor(schedule, id, body), pickSchedulePatch(body))
-          writeJson(res, 200, { ok: true, schedule: record })
+          const record = schedule.update(id, scheduleActor(schedule, id, getAuthenticatedActor(req, WEB_UI_ACTOR)), pickSchedulePatch(body))
+          writeJson(res, 200, { ok: true, schedule: record }, req)
         } catch (error) {
-          writeJson(res, 400, { ok: false, error: errorMessage(error) })
+          writeJson(res, 400, { ok: false, error: errorMessage(error) }, req)
         }
         return
       }
       if (req.method === 'DELETE') {
         try {
-          const removed = schedule.delete(id, scheduleActor(schedule, id, undefined))
-          writeJson(res, 200, { ok: true, ...removed })
+          const removed = schedule.delete(id, scheduleActor(schedule, id, getAuthenticatedActor(req, WEB_UI_ACTOR)))
+          writeJson(res, 200, { ok: true, ...removed }, req)
         } catch (error) {
-          writeJson(res, 400, { ok: false, error: errorMessage(error) })
+          writeJson(res, 400, { ok: false, error: errorMessage(error) }, req)
         }
         return
       }
@@ -173,13 +195,13 @@ async function dispatchApi(req: IncomingMessage, res: ServerResponse, deps: Flee
       const id = decodeURIComponent(heartbeatVerbMatch[1] ?? '')
       const verb = heartbeatVerbMatch[2]
       try {
-        const actor = scheduleActor(schedule, id, undefined)
+        const actor = scheduleActor(schedule, id, getAuthenticatedActor(req, WEB_UI_ACTOR))
         const record = verb === 'pause'
           ? schedule.pause(id, actor)
           : verb === 'resume' ? schedule.resume(id, actor) : schedule.runOnce(id, actor)
-        writeJson(res, 200, { ok: true, schedule: record })
+        writeJson(res, 200, { ok: true, schedule: record }, req)
       } catch (error) {
-        writeJson(res, 400, { ok: false, error: errorMessage(error) })
+        writeJson(res, 400, { ok: false, error: errorMessage(error) }, req)
       }
       return
     }
@@ -222,10 +244,10 @@ async function dispatchApi(req: IncomingMessage, res: ServerResponse, deps: Flee
             cap,
             ...(typeof body?.unit === 'string' ? { unit: body.unit as 'tokens' | 'cost' } : {}),
             ...(typeof body?.owner === 'string' && body.owner.length > 0 ? { owner: body.owner } : {}),
-          }, actorOf(body))
-          writeJson(res, 200, { ok: true, budget })
+          }, getAuthenticatedActor(req, WEB_UI_ACTOR))
+          writeJson(res, 200, { ok: true, budget }, req)
         } catch (error) {
-          writeJson(res, 400, { ok: false, error: errorMessage(error) })
+          writeJson(res, 400, { ok: false, error: errorMessage(error) }, req)
         }
         return
       }
@@ -235,7 +257,7 @@ async function dispatchApi(req: IncomingMessage, res: ServerResponse, deps: Flee
     // ---- policy ----
     if (pathname === '/policy') {
       if (req.method === 'GET') {
-        writeJson(res, 200, { ok: true, ...policy(deps).status() })
+        writeJson(res, 200, { ok: true, ...policy(deps).status() }, req)
         return
       }
       if (req.method === 'POST') {
@@ -245,10 +267,10 @@ async function dispatchApi(req: IncomingMessage, res: ServerResponse, deps: Flee
           const scope = body?.scope === 'identity'
             ? { kind: 'identity' as const, agentId: requireString(body, 'agentId') }
             : { kind: 'context' as const }
-          const effective = policy(deps).setPosture(scope, posture, actorOf(body))
-          writeJson(res, 200, { ok: true, posture: effective, scope })
+          const effective = policy(deps).setPosture(scope, posture, getAuthenticatedActor(req, WEB_UI_ACTOR))
+          writeJson(res, 200, { ok: true, posture: effective, scope }, req)
         } catch (error) {
-          writeJson(res, 400, { ok: false, error: errorMessage(error) })
+          writeJson(res, 400, { ok: false, error: errorMessage(error) }, req)
         }
         return
       }
@@ -275,7 +297,13 @@ function requireSchedule(deps: FleetSidebarDeps, res: ServerResponse): ScheduleS
 }
 
 /** Create a schedule from a POST body (target agent, cadence, limits). */
-async function scheduleCreate(schedule: ScheduleService, body: Record<string, unknown> | undefined, res: ServerResponse): Promise<void> {
+async function scheduleCreate(
+  schedule: ScheduleService,
+  body: Record<string, unknown> | undefined,
+  res: ServerResponse,
+  actor: string,
+  req?: IncomingMessage,
+): Promise<void> {
   try {
     const prompt = requireString(body, 'prompt')
     const cadence = parseCadence(body)
@@ -288,10 +316,10 @@ async function scheduleCreate(schedule: ScheduleService, body: Record<string, un
       ...(body?.expiresInMs !== undefined && body.expiresInMs !== null ? { expiresInMs: requirePositiveNumber(body, 'expiresInMs') } : {}),
       ...(body?.expiresAt !== undefined && body.expiresAt !== null ? { expiresAt: requirePositiveNumber(body, 'expiresAt') } : {}),
     }
-    const record = schedule.create(input, actorOf(body))
-    writeJson(res, 201, { ok: true, schedule: record })
+    const record = schedule.create(input, actor)
+    writeJson(res, 201, { ok: true, schedule: record }, req)
   } catch (error) {
-    writeJson(res, 400, { ok: false, error: errorMessage(error) })
+    writeJson(res, 400, { ok: false, error: errorMessage(error) }, req)
   }
 }
 
@@ -353,21 +381,12 @@ function pickSchedulePatch(body: Record<string, unknown> | undefined): ScheduleU
   return patch
 }
 
-/** The acting identity for bus attribution; bodies may override the default. */
-function actorOf(body: Record<string, unknown> | undefined): string {
-  return typeof body?.actor === 'string' && body.actor.length > 0 ? body.actor : WEB_UI_ACTOR
-}
-
 /**
- * The actor for one owned-schedule mutation: an explicit body actor wins,
- * otherwise the schedule's OWNER (its target agent) — the web UI acts on the
- * agent's behalf, and fleet-schedule mutations are ownership-scoped, so the
- * sidebar must present itself as the schedule's target to pass the check.
+ * The actor for one owned-schedule mutation: the authenticated session/token
+ * acts on the schedule owner's behalf (never trusting an unverified body actor).
  */
-function scheduleActor(schedule: ScheduleService, id: string, body: Record<string, unknown> | undefined): string {
-  const explicit = typeof body?.actor === 'string' && body.actor.length > 0 ? body.actor : undefined
-  if (explicit !== undefined) return explicit
-  return schedule.inspect(id)?.target.agentId ?? WEB_UI_ACTOR
+function scheduleActor(schedule: ScheduleService, id: string, authenticatedActor: string): string {
+  return schedule.inspect(id)?.target.agentId ?? authenticatedActor
 }
 
 // ---- fleet data views ----
@@ -525,13 +544,8 @@ function parseBudgetScope(body: Record<string, unknown> | undefined): { kind: 'g
 
 // ---- helpers ----
 
-function writeJson(res: ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'cache-control': 'no-store',
-    'access-control-allow-origin': '*',
-  })
-  res.end(JSON.stringify(body))
+function writeJson(res: ServerResponse, status: number, body: unknown, req?: IncomingMessage): void {
+  writeSecureJson(res, status, body, req)
 }
 
 function methodNotAllowed(res: ServerResponse, method: string | undefined): void {

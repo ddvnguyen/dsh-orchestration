@@ -35,6 +35,13 @@ import { Context } from '@deepseek-ai/cordis'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { withMountPrefix } from '../../../src/family-mount.ts'
 import { withRequestLog, type RequestLogTarget } from '../../../src/request-log.ts'
+import {
+  getAuthenticatedActor,
+  resolveFleetAuthToken,
+  withHttpSecurity,
+  writeSecureJson,
+  type HttpSecurityOptions,
+} from '../../../src/http-security.ts'
 import { teamsUiPageHtml } from './page.ts'
 import { ProfileStore, senderBadge, type SenderBadge } from './identity.ts'
 import { TeamsUiOverlay, type RoomOverlay } from './overlay.ts'
@@ -104,27 +111,46 @@ export function createTeamsUiHandlers(
   pageHtml = teamsUiPageHtml(''),
   apiBase = '',
   log?: RequestLogTarget,
+  security?: HttpSecurityOptions,
 ): TeamsUiHandlers {
-  const wrap = <T extends (req: IncomingMessage, res: ServerResponse) => void | Promise<void>>(handler: T): T =>
-    log === undefined ? handler : withRequestLog(log.svc, log.storeDir, handler)
+  const secBase: HttpSecurityOptions = {
+    ...(log !== undefined ? { storeDir: log.storeDir } : {}),
+    ...security,
+  }
+  const wrap = <T extends (req: IncomingMessage, res: ServerResponse) => void | Promise<void>>(
+    secOpts: HttpSecurityOptions,
+    handler: T,
+  ): T => {
+    const secured = withHttpSecurity(secOpts, handler)
+    return log === undefined ? secured : withRequestLog(log.svc, log.storeDir, secured)
+  }
   return {
-    index: wrap((_req, res) => {
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
-      res.end(pageHtml)
-    }),
-    health: wrap((_req, res) => {
-      writeJson(res, 200, {
-        ok: true,
-        service: 'fleet-teams-ui',
-        overlay: deps.overlay.path,
-        profiles: deps.profiles.path,
-        rooms: deps.teams.listRooms().length,
-        teams: deps.teams.listTeams().length,
-      })
-    }),
-    api: wrap(withMountPrefix(apiBase, (req, res) => {
-      void dispatchApi(req, res, deps)
-    })),
+    index: wrap(
+      { ...secBase, requireAuth: false, requireJsonOnWrite: false, allowTokenCookieExchange: true },
+      (_req, res) => {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+        res.end(pageHtml)
+      },
+    ),
+    health: wrap(
+      { ...secBase, requireAuth: false, requireJsonOnWrite: false },
+      (req, res) => {
+        writeJson(res, 200, {
+          ok: true,
+          service: 'fleet-teams-ui',
+          overlay: deps.overlay.path,
+          profiles: deps.profiles.path,
+          rooms: deps.teams.listRooms().length,
+          teams: deps.teams.listTeams().length,
+        }, req)
+      },
+    ),
+    api: wrap(
+      { ...secBase, requireAuth: true, requireJsonOnWrite: true },
+      withMountPrefix(apiBase, (req, res) => {
+        void dispatchApi(req, res, deps)
+      }),
+    ),
   }
 }
 
@@ -161,14 +187,14 @@ async function dispatchApi(req: IncomingMessage, res: ServerResponse, deps: Team
       if (sub === '/post') {
         if (req.method !== 'POST') return methodNotAllowed(res, req.method)
         const body = await readJsonBody(req)
-        const result = compose(deps, roomId, body)
-        writeJson(res, 200, result)
+        const result = compose(deps, roomId, body, getAuthenticatedActor(req))
+        writeJson(res, 200, result, req)
         return
       }
       if (sub === '/settings') {
         if (req.method !== 'POST') return methodNotAllowed(res, req.method)
         const body = await readJsonBody(req)
-        writeJson(res, 200, applySettings(deps, roomId, body))
+        writeJson(res, 200, applySettings(deps, roomId, body, getAuthenticatedActor(req)), req)
         return
       }
     }
@@ -305,12 +331,11 @@ function thread(
 }
 
 /** The composer: grant-checked post via the fleet-teams service. */
-function compose(deps: TeamsUiDeps, roomId: string, body: Record<string, unknown> | undefined): {
+function compose(deps: TeamsUiDeps, roomId: string, body: Record<string, unknown> | undefined, actor: string): {
   ok: boolean
   post: RoomPost
   sender: SenderBadge
 } {
-  const actor = requireActor(body)
   const text = requireString(body, 'body')
   const post = deps.teams.post(roomId, text, actor)
   return { ok: true, post, sender: senderBadge(actor, deps.profiles.get(actor)) }
@@ -321,13 +346,13 @@ function applySettings(
   deps: TeamsUiDeps,
   roomId: string,
   body: Record<string, unknown> | undefined,
+  actor: string,
 ): {
   ok: boolean
   room: FleetRoom
   overlay: RoomOverlay
   grantsUpdated: boolean
 } {
-  const actor = requireActor(body)
   const room = deps.teams.getRoom(roomId)
   if (room === undefined) throw new Error(`fleet-teams-ui: room "${roomId}" not found`)
 
@@ -390,13 +415,6 @@ function timelineKey(post: RoomPost): string {
   return `tl:${post.actor}:${post.ts}:${post.body}`
 }
 
-function requireActor(body: Record<string, unknown> | undefined): string {
-  if (body === undefined || typeof body.actor !== 'string' || body.actor.length === 0) {
-    throw new Error('fleet-teams-ui: a non-empty "actor" is required')
-  }
-  return body.actor
-}
-
 function requireString(body: Record<string, unknown> | undefined, key: string): string {
   if (body === undefined || typeof body[key] !== 'string' || (body[key] as string).length === 0) {
     throw new Error(`fleet-teams-ui: a non-empty "${key}" is required`)
@@ -410,13 +428,8 @@ function parsePositiveInt(value: string | null): number | undefined {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined
 }
 
-function writeJson(res: ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'cache-control': 'no-store',
-    'access-control-allow-origin': '*',
-  })
-  res.end(JSON.stringify(body))
+function writeJson(res: ServerResponse, status: number, body: unknown, req?: IncomingMessage): void {
+  writeSecureJson(res, status, body, req)
 }
 
 function methodNotAllowed(res: ServerResponse, method: string | undefined): void {
@@ -464,6 +477,16 @@ export interface FleetTeamsUiServerConfig {
   port?: number
   /** Override the resolved DSH_HOME (tests / non-standard $DSH_HOME). */
   home?: string
+  /** Explicit bearer auth token (defaults to FLEET_HTTP_TOKEN or `<home>/fleet/http-token`). */
+  authToken?: string
+  /** Default actor identity bound to `authToken`. */
+  authActor?: string
+  /** Optional map of bearer tokens to bound actor identities. */
+  tokenActors?: Readonly<Record<string, string>>
+  /** Non-loopback authorities accepted by the Host fence. */
+  trustedHosts?: readonly string[]
+  /** Explicit trusted origin allowlist for CORS (never `*`). */
+  allowedOrigins?: readonly string[]
 }
 
 /**
@@ -476,6 +499,7 @@ export class FleetTeamsUiServer {
   private readonly teams: FleetTeamsService
   private readonly handlers: TeamsUiHandlers
   private readonly server: ReturnType<typeof createServer>
+  private readonly resolvedAuthToken: string
   private listenedPort = 0
   private closed = false
 
@@ -485,6 +509,7 @@ export class FleetTeamsUiServer {
   constructor(config: FleetTeamsUiServerConfig = {}) {
     const ctx = new Context()
     const storeDir = config.home === undefined ? undefined : joinStore(config.home)
+    const fleetStoreDir = join(config.home ?? resolveDshHome(), 'fleet')
     // Compose the bus + teams services on the same durable dirs (the smoke
     // harness pattern) so grant-checks + persistence work standalone.
     void new FleetBusService(ctx, { ...(storeDir !== undefined ? { storeDir } : {}), resolveAgent: () => undefined })
@@ -500,20 +525,37 @@ export class FleetTeamsUiServer {
     this.configHost = config.host ?? process.env.FLEET_TEAMS_UI_HOST ?? '127.0.0.1'
     const explicit = config.port ?? Number(process.env.FLEET_TEAMS_UI_PORT ?? '3092')
     this.configPort = Number.isFinite(explicit) ? explicit : 3092
-    this.handlers = createTeamsUiHandlers(deps, undefined, '', {
-      svc: 'fleet-teams-ui',
-      storeDir: join(config.home ?? resolveDshHome(), 'fleet'),
-    })
+    this.resolvedAuthToken = resolveFleetAuthToken({ token: config.authToken, storeDir: fleetStoreDir }).token
+    this.handlers = createTeamsUiHandlers(
+      deps,
+      undefined,
+      '',
+      { svc: 'fleet-teams-ui', storeDir: fleetStoreDir },
+      {
+        authToken: this.resolvedAuthToken,
+        authActor: config.authActor,
+        tokenActors: config.tokenActors,
+        storeDir: fleetStoreDir,
+        bindHost: this.configHost,
+        trustedHosts: config.trustedHosts,
+        allowedOrigins: config.allowedOrigins,
+      },
+    )
     this.server = createServer((req, res) => {
       this.dispatch(req, res).catch((error: unknown) => {
         if (!res.headersSent) {
-          writeJson(res, 500, { ok: false, error: error instanceof Error ? error.message : String(error) })
+          writeJson(res, 500, { ok: false, error: error instanceof Error ? error.message : String(error) }, req)
         } else {
           res.destroy()
         }
       })
     })
     this.server.on('error', (error) => { this.onError(error) })
+  }
+
+  /** The active per-install bearer auth token for standalone requests. */
+  get authToken(): string {
+    return this.resolvedAuthToken
   }
 
   /** The live teams service backing this server (surface for tests). */

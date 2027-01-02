@@ -90,12 +90,33 @@ export const FLEET_ADMIN_PAGE_HTML = `<!doctype html>
 
   function setStatus(text) { document.getElementById('statusline').textContent = text }
 
+  function authToken() {
+    var m = /(?:^|[#&])token=([^&]+)/.exec(window.location.hash || '')
+    if (m) {
+      try {
+        var t = decodeURIComponent(m[1])
+        window.sessionStorage.setItem('fleet_http_token', t)
+        window.history.replaceState(null, '', window.location.pathname + window.location.search)
+        return t
+      } catch (_e) { /* ignore storage errors */ }
+    }
+    try { return window.sessionStorage.getItem('fleet_http_token') || '' } catch (_e) { return '' }
+  }
+
   function api(method, path, body) {
+    var headers = {}
+    var upper = String(method || 'GET').toUpperCase()
+    if (upper === 'POST' || upper === 'PUT' || upper === 'PATCH' || upper === 'DELETE' || body !== undefined) {
+      headers['content-type'] = 'application/json'
+    }
+    var token = authToken()
+    if (token) headers['authorization'] = 'Bearer ' + token
     return fetch(path, {
       method: method,
+      credentials: 'same-origin',
       cache: 'no-store',
-      headers: body !== undefined ? { 'content-type': 'application/json' } : {},
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      headers: headers,
+      body: body !== undefined ? JSON.stringify(body) : (upper === 'POST' || upper === 'PUT' || upper === 'PATCH' ? '{}' : undefined),
     }).then(function (r) { return r.json().then(function (j) { return { status: r.status, body: j } }) })
   }
 

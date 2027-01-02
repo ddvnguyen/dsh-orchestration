@@ -53,16 +53,20 @@ async function fetchText(url: string): Promise<{ status: number; text: string; h
   return { status: response.status, text, headers }
 }
 
-async function fetchJson(url: string): Promise<unknown> {
-  const response = await fetch(url)
+async function fetchJson(url: string, headers?: Record<string, string>): Promise<unknown> {
+  const response = await fetch(url, headers ? { headers } : undefined)
   return response.json() as Promise<unknown>
 }
 
-async function postJson(url: string, body: Record<string, unknown> | undefined): Promise<unknown> {
+async function postJson(
+  url: string,
+  body: Record<string, unknown> | undefined,
+  headers?: Record<string, string>,
+): Promise<unknown> {
   const response = await fetch(url, {
     method: 'POST',
-    headers: body !== undefined ? { 'content-type': 'application/json' } : {},
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    headers: { 'content-type': 'application/json', ...headers },
+    body: JSON.stringify(body ?? {}),
   })
   return response.json() as Promise<unknown>
 }
@@ -374,6 +378,7 @@ async function main(): Promise<void> {
       await server.listen()
       try {
         const base = `http://127.0.0.1:${server.port}`
+        const auth = { authorization: `Bearer ${server.authToken}` }
         server.service.register({ agentId: 'jack', name: 'Jack', role: 'worker', model: 'deepseek-v3' })
 
         const page = await fetchText(base)
@@ -385,31 +390,31 @@ async function main(): Promise<void> {
         assertPass('GET /health reports profile count',
           health.ok === true && typeof health.profiles === 'number' && health.profiles! >= 1, JSON.stringify(health))
 
-        const listRes = await fetchJson(`${base}/api/agents`) as { count?: number; profiles?: Array<{ agentId?: string }> }
+        const listRes = await fetchJson(`${base}/api/agents`, auth) as { count?: number; profiles?: Array<{ agentId?: string }> }
         assertPass('GET /api/agents lists profiles',
           listRes.count! >= 1 && listRes.profiles!.some(p => p.agentId === 'jack'), JSON.stringify(listRes))
 
-        const updateRes = await postJson(`${base}/api/agents/jack`, { model: 'deepseek-v4', tier: 't2' }) as { ok?: boolean; profile?: { model?: string; tier?: string } }
+        const updateRes = await postJson(`${base}/api/agents/jack`, { model: 'deepseek-v4', tier: 't2' }, auth) as { ok?: boolean; profile?: { model?: string; tier?: string } }
         assertPass('POST /api/agents/:id updates config',
           updateRes.ok === true && updateRes.profile?.model === 'deepseek-v4' && updateRes.profile?.tier === 't2',
           JSON.stringify(updateRes))
 
-        const disableRes = await postJson(`${base}/api/agents/jack/disable`, undefined) as { profile?: { enabled?: boolean } }
+        const disableRes = await postJson(`${base}/api/agents/jack/disable`, undefined, auth) as { profile?: { enabled?: boolean } }
         assertPass('POST /api/agents/:id/disable works over HTTP',
           disableRes.profile?.enabled === false && server.service.isEnabled('jack') === false,
           JSON.stringify(disableRes))
 
-        const enableRes = await postJson(`${base}/api/agents/jack/enable`, undefined) as { profile?: { enabled?: boolean } }
+        const enableRes = await postJson(`${base}/api/agents/jack/enable`, undefined, auth) as { profile?: { enabled?: boolean } }
         assertPass('POST /api/agents/:id/enable works over HTTP',
           enableRes.profile?.enabled === true && server.service.isEnabled('jack') === true,
           JSON.stringify(enableRes))
 
-        const createRes = await postJson(`${base}/api/agents`, { agentId: 'kate', name: 'Kate', provider: 'opencode/opencode-go/deepseek-v4-flash' }) as { ok?: boolean; profile?: { agentId?: string } }
+        const createRes = await postJson(`${base}/api/agents`, { agentId: 'kate', name: 'Kate', provider: 'opencode/opencode-go/deepseek-v4-flash' }, auth) as { ok?: boolean; profile?: { agentId?: string } }
         assertPass('POST /api/agents creates a profile',
           createRes.ok === true && createRes.profile?.agentId === 'kate' && server.service.getProfile('kate') !== undefined,
           JSON.stringify(createRes))
 
-        const notFound = await fetchJson(`${base}/api/agents/nobody/disable`) as { ok?: boolean }
+        const notFound = await fetchJson(`${base}/api/agents/nobody/disable`, auth) as { ok?: boolean }
         assertPass('unknown agent id returns an error (not a crash)',
           notFound.ok === false, JSON.stringify(notFound))
       } finally {

@@ -46,6 +46,7 @@ import z from '@deepseek-ai/schemastery'
 import { join } from 'node:path'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import type { WebServer } from '@deepseek-ai/dsh-host-webserver'
+import type { ConnectionAdmitter } from '../../../src/http-security.ts'
 import type { ScheduleService } from '../../../src/schedule-service.ts'
 import type { FleetAgentService } from '../../fleet-agent/src/service.ts'
 import type { FleetTeamsService } from '../../fleet-teams/src/service.ts'
@@ -81,12 +82,20 @@ export function apply(ctx: Context, config: Config): void {
   }
 
   const home = config.home || resolveDshHome()
+  const storeDir = join(home, 'fleet')
   const deps: FleetSidebarDeps = resolveSidebarDeps(ctx, home)
+  const connection = ctx.get('connection') as ConnectionAdmitter | undefined
 
-  const handlers = createFleetSidebarHandlers(deps, {
-    svc: 'ui-fleet-sidebar',
-    storeDir: join(home, 'fleet'),
-  })
+  const handlers = createFleetSidebarHandlers(
+    deps,
+    { svc: 'ui-fleet-sidebar', storeDir },
+    {
+      storeDir,
+      bindHost: webServer.host,
+      protocol: webServer.protocol,
+      connection,
+    },
+  )
   const disposers: Array<() => void> = [
     webServer.register({ kind: 'prefix', path: '/api/fleet', handler: handlers.api }),
     webServer.register({ kind: 'exact', path: '/api/fleet/health', handler: handlers.health }),

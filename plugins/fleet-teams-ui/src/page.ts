@@ -146,6 +146,23 @@ export const FLEET_TEAMS_UI_PAGE_HTML = `<!doctype html>
 
   function api(path) { return '/api' + path }
 
+  function authHeaders(extra) {
+    var headers = Object.assign({}, extra || {})
+    var m = /(?:^|[#&])token=([^&]+)/.exec(window.location.hash || '')
+    var token = ''
+    if (m) {
+      try {
+        token = decodeURIComponent(m[1])
+        window.sessionStorage.setItem('fleet_http_token', token)
+        window.history.replaceState(null, '', window.location.pathname + window.location.search)
+      } catch (_e) { /* ignore storage errors */ }
+    } else {
+      try { token = window.sessionStorage.getItem('fleet_http_token') || '' } catch (_e) { token = '' }
+    }
+    if (token) headers['authorization'] = 'Bearer ' + token
+    return headers
+  }
+
   function setStatus(text) { document.getElementById('statusline').textContent = text }
 
   function announce(text) {
@@ -223,7 +240,7 @@ export const FLEET_TEAMS_UI_PAGE_HTML = `<!doctype html>
   }
 
   function loadRooms() {
-    fetch(api('/rooms'), { cache: 'no-store' })
+    fetch(api('/rooms'), { cache: 'no-store', credentials: 'same-origin', headers: authHeaders() })
       .then(function (r) { return r.json() })
       .then(function (body) {
         rooms = body.teams || []
@@ -275,7 +292,7 @@ export const FLEET_TEAMS_UI_PAGE_HTML = `<!doctype html>
     if (!roomId) return
     var url = api('/rooms/' + encodeURIComponent(roomId) + '/messages')
     if (lastSeq > 0) url += '?since=' + lastSeq
-    fetch(url, { cache: 'no-store' })
+    fetch(url, { cache: 'no-store', credentials: 'same-origin', headers: authHeaders() })
       .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json() })
       .then(function (body) {
         if (getRoomId(currentRoom) !== body.roomId) return
@@ -364,8 +381,9 @@ export const FLEET_TEAMS_UI_PAGE_HTML = `<!doctype html>
     var actor = document.getElementById('acting-agent').value
     fetch(api('/rooms/' + encodeURIComponent(roomId) + '/post'), {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ actor: actor, body: text }),
+      credentials: 'same-origin',
+      headers: authHeaders({ 'content-type': 'application/json' }),
+      body: JSON.stringify({ body: text }),
     })
       .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json() })
       .then(function (post) {
@@ -386,7 +404,7 @@ export const FLEET_TEAMS_UI_PAGE_HTML = `<!doctype html>
 
   // ---- profiles + acting agent ----
   function loadProfiles() {
-    fetch(api('/profiles'), { cache: 'no-store' })
+    fetch(api('/profiles'), { cache: 'no-store', credentials: 'same-origin', headers: authHeaders() })
       .then(function (r) { return r.json() })
       .then(function (body) {
         profiles = body.profiles || []
@@ -414,7 +432,7 @@ export const FLEET_TEAMS_UI_PAGE_HTML = `<!doctype html>
     var roomId = getRoomId(currentRoom)
     if (!roomId) return
     settingsReturnFocus = document.activeElement
-    fetch(api('/rooms/' + encodeURIComponent(roomId)), { cache: 'no-store' })
+    fetch(api('/rooms/' + encodeURIComponent(roomId)), { cache: 'no-store', credentials: 'same-origin', headers: authHeaders() })
       .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json() })
       .then(function (detail) { renderSettings(detail) })
       .catch(function (err) {
@@ -579,7 +597,8 @@ export const FLEET_TEAMS_UI_PAGE_HTML = `<!doctype html>
     }
     fetch(api('/rooms/' + encodeURIComponent(roomId) + '/settings'), {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      credentials: 'same-origin',
+      headers: authHeaders({ 'content-type': 'application/json' }),
       body: JSON.stringify(payload),
     })
       .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json() })
