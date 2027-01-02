@@ -35,7 +35,7 @@ import { FleetSettingsServer, createSettingsHandlers } from '../plugins/fleet-se
 import { SessionLedger } from '../plugins/fleet-settings/src/sessions.ts'
 import { SettingsOverlay } from '../plugins/fleet-settings/src/overlay.ts'
 import { apply as applySettings } from '../plugins/fleet-settings/src/index.ts'
-import { createSettingsDeps } from '../plugins/fleet-settings/src/service.ts'
+import { createSettingsDeps, executeSeam, resumeSeam, validateGatewayBaseUrl } from '../plugins/fleet-settings/src/service.ts'
 
 /** Write a seeded fleet-agent profile registry (agents tab). */
 function seedProfiles(home: string, entries: Array<{ agentId: string; name: string; role: string; model?: string }>): void {
@@ -396,6 +396,135 @@ async function main(): Promise<void> {
     assertPass('the overlay store marks + reads back an archived session',
       overlay.session('sess-done').archived === true,
       JSON.stringify(overlay.all()))
+  }
+
+  // ---- 7. SSRF hardening: reject caller base URL override + validate gateway URL + limit response exposure ----
+  {
+    const home = mkdtempSync(join(tmpdir(), 'settings-ssrf-'))
+    seedProfiles(home, [{ agentId: 'agent-a', name: 'Alice', role: 'lead' }])
+    await seedLedger(join(home, 'sessions'))
+    const canary = await fakeGateway()
+
+    // Server with no configured dshWebBaseUrl: caller override must be rejected (400) and never fetched.
+    const serverNoGw = new FleetSettingsServer({ port: 0, home })
+    await serverNoGw.listen()
+    const baseNoGw = `http://127.0.0.1:${serverNoGw.port}`
+
+    const resumeOverride = await fetchJson(`${baseNoGw}/api/sessions/sess-run/resume`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: 'probe', dshWebBaseUrl: canary.base }),
+    })
+    assertPass('POST /api/sessions/:id/resume rejects body.dshWebBaseUrl with HTTP 400 and never calls caller URL',
+      resumeOverride.status === 400 && resumeOverride.body.ok === false && canary.bodies.length === 0,
+      JSON.stringify({ resumeOverride, canaryHits: canary.bodies.length }))
+
+    const archiveOverride = await fetchJson(`${baseNoGw}/api/sessions/sess-done/archive`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ archived: true, dshWebBaseUrl: canary.base }),
+    })
+    assertPass('POST /api/sessions/:id/archive rejects body.dshWebBaseUrl with HTTP 400 and never calls caller URL',
+      archiveOverride.status === 400 && archiveOverride.body.ok === false && canary.bodies.length === 0,
+      JSON.stringify({ archiveOverride, canaryHits: canary.bodies.length }))
+
+    assertPass('rejected archive request does not mutate archive overlay',
+      serverNoGw.service.overlay.session('sess-done').archived === undefined)
+
+    const resumeUnset = await fetchJson(`${baseNoGw}/api/sessions/sess-run/resume`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: 'no gateway' }),
+    })
+    assertPass('resume with unset dshWebBaseUrl returns executed=false without outbound request',
+      resumeUnset.status === 200 && resumeUnset.body.ok === true && resumeUnset.body.executed === false
+        && resumeUnset.body.accepted === false && resumeUnset.body.status === 0 && canary.bodies.length === 0,
+      JSON.stringify(resumeUnset.body))
+
+    await serverNoGw.close()
+
+    // Upstream non-JSON text body must not be echoed; trailing slashes on valid configured URL are normalized.
+    let textGatewayHits = 0
+    const textServer = createServer((_req: IncomingMessage, res: ServerResponse) => {
+      textGatewayHits += 1
+      res.writeHead(200, { 'content-type': 'text/plain' })
+      res.end('SECRET_UPSTREAM_TEXT_BODY')
+    })
+    await new Promise<void>((resolve) => textServer.listen(0, '127.0.0.1', resolve))
+    const textAddr = textServer.address()
+    const textPort = textAddr !== null && typeof textAddr === 'object' ? textAddr.port : 0
+    const textBase = `http://127.0.0.1:${textPort}`
+
+    const serverWithSlashes = new FleetSettingsServer({ port: 0, home, dshWebBaseUrl: `${textBase}///` })
+    await serverWithSlashes.listen()
+    const baseWithSlashes = `http://127.0.0.1:${serverWithSlashes.port}`
+
+    assertPass('configured dshWebBaseUrl normalizes trailing slashes',
+      serverWithSlashes.service.dshWebBaseUrl === textBase,
+      String(serverWithSlashes.service.dshWebBaseUrl))
+
+    const resumedText = await fetchJson(`${baseWithSlashes}/api/sessions/sess-run/resume`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: 'check' }),
+    })
+    assertPass('executeSeam omits arbitrary upstream response bodies and normalizes target URL',
+      resumedText.status === 200 && resumedText.body.executed === true && resumedText.body.accepted === false
+        && resumedText.body.status === 200 && resumedText.body.target.url === `${textBase}/api/session.prompt`
+        && !('response' in resumedText.body) && !JSON.stringify(resumedText.body).includes('SECRET_UPSTREAM_TEXT_BODY')
+        && textGatewayHits === 1,
+      JSON.stringify(resumedText.body))
+
+    await serverWithSlashes.close()
+    await new Promise<void>((resolve) => textServer.close(() => resolve()))
+    await canary.close()
+
+    // Invalid server-configured gateway URLs must be rejected at deps creation and before fetch() in executeSeam.
+    const invalidUrls = [
+      'http://169.254.169.254',
+      'https://example.com',
+      'file:///etc/passwd',
+      'ftp://127.0.0.1:3080',
+      'http://user:pass@127.0.0.1:3080',
+      'http://@127.0.0.1:3080',
+      'http://127.0.0.1:3080?foo=bar',
+      'http://127.0.0.1:3080#frag',
+      'http://127.0.0.1:3080/api',
+      'not-a-url',
+    ]
+    for (const bad of invalidUrls) {
+      let depsThrew = false
+      try {
+        createSettingsDeps({ home, dshWebBaseUrl: bad })
+      } catch {
+        depsThrew = true
+      }
+      assertPass(`createSettingsDeps rejects invalid dshWebBaseUrl (${bad})`, depsThrew)
+
+      let execThrew = false
+      try {
+        await executeSeam(resumeSeam(bad, 'sess-run', 'hi'), bad)
+      } catch {
+        execThrew = true
+      }
+      assertPass(`executeSeam rejects invalid dshWebBaseUrl (${bad}) before fetch`, execThrew)
+    }
+
+    assertPass('validateGatewayBaseUrl accepts loopback hosts and normalizes trailing slashes',
+      validateGatewayBaseUrl('http://localhost:3080/') === 'http://localhost:3080'
+        && validateGatewayBaseUrl('http://[::1]:3080///') === 'http://[::1]:3080'
+        && validateGatewayBaseUrl('https://127.0.0.1:8443') === 'https://127.0.0.1:8443')
+
+    assertPass('validateGatewayBaseUrl honors explicit allowedGatewayHosts',
+      validateGatewayBaseUrl('https://gateway.internal:3080/', ['gateway.internal']) === 'https://gateway.internal:3080')
+
+    let untrustedWithAllowlistThrew = false
+    try {
+      validateGatewayBaseUrl('https://evil.example:3080', ['gateway.internal'])
+    } catch {
+      untrustedWithAllowlistThrew = true
+    }
+    assertPass('validateGatewayBaseUrl still rejects hosts outside explicit allowedGatewayHosts', untrustedWithAllowlistThrew)
   }
 
   console.log('fleet-settings-smoke: ALL PASS')
