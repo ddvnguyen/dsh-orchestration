@@ -191,3 +191,59 @@ const manifest: R.Manifest = {
 
 if (failures > 0) { console.error(`\n${failures} failure(s)`); process.exit(1); }
 console.log("\nAll reconciler tests passed.");
+
+// Test 13: M-1398 Modulator overlay is opt-in (default OFF) and scoped to headless lanes
+{
+  const jsTag = {
+    tag: "tag:yaml.org,2002:js",
+    identify: () => false,
+    resolve: (str: string) => ({ __js: str }),
+  };
+  const overlayPath = "overlays/features/modulator.yml";
+  check("modulator overlay exists", fs.existsSync(overlayPath));
+  const overlay = yaml.parse(fs.readFileSync(overlayPath, "utf8"), { customTags: [jsTag] }) as {
+    name?: string;
+    disabled?: unknown;
+    modulator?: Record<string, any>;
+  };
+  check("modulator overlay name", overlay.name === "modulator");
+  // Opt-in gate: disabled unless MODULATOR_ENABLED=1, so a lane that lists the
+  // overlay but keeps the gate off stays off; a lane that opts in passes "1".
+  const evalJs = (expr: unknown, env: Record<string, string | undefined>): boolean => {
+    if (expr === undefined) return false;
+    if (typeof expr === "boolean") return expr;
+    if (expr && typeof expr === "object" && "__js" in expr) {
+      const fn = new Function("process", `return Boolean(${(expr as { __js: string }).__js});`);
+      return fn({ env });
+    }
+    throw new Error(`unexpected disabled value: ${JSON.stringify(expr)}`);
+  };
+  check("modulator overlay disabled by default", evalJs(overlay.disabled, { MODULATOR_ENABLED: undefined }) === true);
+  check("modulator overlay disabled when empty", evalJs(overlay.disabled, { MODULATOR_ENABLED: "" }) === true);
+  check("modulator overlay enabled for 1", evalJs(overlay.disabled, { MODULATOR_ENABLED: "1" }) === false);
+  check("modulator overlay enabled for 1 only", evalJs(overlay.disabled, { MODULATOR_ENABLED: "1" }) === false);
+  check("modulator overlay stays disabled for true", evalJs(overlay.disabled, { MODULATOR_ENABLED: "true" }) === true);
+  check("modulator overlay stays disabled for yes", evalJs(overlay.disabled, { MODULATOR_ENABLED: "yes" }) === true);
+  check("modulator overlay stays disabled for 0", evalJs(overlay.disabled, { MODULATOR_ENABLED: "0" }) === true);
+
+  const m = overlay.modulator;
+  check("modulator silent by default", m?.silent === true);
+  check("modulator role is build (headless engineer only)", m?.role === "build");
+  check("modulator contextWindow aligned to basalt 98304", m?.contextWindow === 98304);
+  check("modulator offload path outside git checkouts", typeof m?.offStore === "string" && m.offStore.startsWith("/mnt/workspace/") && !/[\\/]git[\\/]/.test(m.offStore));
+  check("modulator offload minBytes is 16 KiB", m?.offload?.minBytes === 16384);
+  check("modulator stacks cover go+typescript-node", Array.isArray(m?.stacks) && m.stacks.includes("go") && m.stacks.includes("typescript-node"));
+  check("modulator disables fresh-self-review", m?.guard?.maxSelfReview === 0);
+  check("modulator edit mismatch does not block", m?.edit?.mismatchPolicy === "warn");
+  check("modulator lane allowlist exists", Array.isArray(m?.lanes) && m.lanes.length > 0);
+  check("modulator allowlist excludes web/ptc", !m?.lanes?.some((l: string) => l === "web" || l === "ptc"));
+  check("modulator allowlist excludes orchestrator", !m?.lanes?.some((l: string) => l === "orchestrator" || l === "read-only"));
+
+  // The overlay must be inert on every lane unless that lane opts in.
+  for (const laneName of ["x", "z"]) {
+    const laneDoc = yaml.parse(fs.readFileSync(`lanes/${laneName}.yml`, "utf8")) as { featureOverlays?: string[] };
+    check(`lane ${laneName} does not enable modulator by default`, !(laneDoc.featureOverlays ?? []).includes("modulator"));
+  }
+}
+
+if (failures > 0) { console.error(`\n${failures} failure(s)`); process.exit(1); }
