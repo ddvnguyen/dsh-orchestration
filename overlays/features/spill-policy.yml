@@ -1,0 +1,8 @@
+name: spill-policy
+# Stricter inline tool-result cap for active deployment lanes (overrides the upstream 12500 base default).
+# Residual risk: @deepseek-ai/dsh-spill-policy fails open when spillStore.saveText() throws
+# (deepseek-harness/packages/spill/spill-policy/src/index.ts:L127-L130), keeping full inline tool output
+# in the conversation context. Operators must monitor spill storage health and free disk space on each lane.
+plugin: "@deepseek-ai/dsh-spill-policy"
+spill-policy:
+  maxInlineTokens: 4000

@@ -8,6 +8,7 @@ upstreamTag: dsh-v0.4.0-rc.1
 featureOverlays:
   - default-model-basalt
   - mcp-tailnet
+  - spill-policy
 coreOverlay: core
 customPlugins:
   - "@ddvnguyen/dsh-sidebar"

@@ -1,0 +1,5 @@
+# Host + client plugin row. The browser half is discovered through package.json's
+# dsh.client declaration; the host half mounts GET /api/services/catalog.
+- insert:
+    - id: dsh-services
+      name: '@ddvnguyen/dsh-services'
