@@ -2,10 +2,13 @@ name: mcp-local
 # Mount MCP servers inside preset-standard (host-scope rows do not reach isolated agent presets).
 preset: preset-standard
 mcp:
+  # M-1348: mcp-moct and mcp-powercontext are disabled when MOCT_MEMORY_INJECT=false.
   - name: mcp-moct
     url: http://100.127.245.31:8310/mcp
+    disabled: !!js /^(0|false)$/i.test(String(process.env.MOCT_MEMORY_INJECT ?? '').trim())
   - name: mcp-powercontext
     url: http://127.0.0.1:8001/mcp/
+    disabled: !!js /^(0|false)$/i.test(String(process.env.MOCT_MEMORY_INJECT ?? '').trim())
   - name: mcp-plannotator
     url: http://127.0.0.1:32891/mcp
   # M-1006: MCP endpoints are reachable over tailnet from local lanes.

@@ -89,6 +89,7 @@
             name: '@local/dsh-codemode-lazy-sdk'
           - id: mcp-moct
             name: '@deepseek-ai/dsh-mcp-client'
+            disabled: !!js /^(0|false)$/i.test(String(process.env.MOCT_MEMORY_INJECT ?? '').trim())
             config:
               transport: streamable-http
               serverName: moct
