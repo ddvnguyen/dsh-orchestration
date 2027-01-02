@@ -6,8 +6,10 @@ mcp:
   # M-1348: mcp-moct and mcp-powercontext are disabled when MOCT_MEMORY_INJECT=false.
   - name: mcp-moct
     url: http://100.127.245.31:8310/mcp
+    disabled: !!js /^(0|false)$/i.test(String(process.env.MOCT_MEMORY_INJECT ?? '').trim())
   - name: mcp-powercontext
     url: http://100.127.245.31:8001/mcp/
+    disabled: !!js /^(0|false)$/i.test(String(process.env.MOCT_MEMORY_INJECT ?? '').trim())
   - name: mcp-plannotator
     url: http://100.127.245.31:32891/mcp
   - name: mcp-searxng

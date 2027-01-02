@@ -25,23 +25,6 @@ export interface ReconcileOptions {
 
 export const BASELINE_KEY = "baseline";
 
-// Static memory MCP overlay entries gated by MOCT_MEMORY_INJECT (M-1348).
-export const MOCT_MEMORY_INJECT_ENV = "MOCT_MEMORY_INJECT";
-export const MEMORY_MCP_NAMES = new Set(["mcp-moct", "mcp-powercontext"]);
-
-export function isMemoryInjectDisabled(env: Record<string, string | undefined> = process.env): boolean {
-  const raw = (env[MOCT_MEMORY_INJECT_ENV] ?? "").trim().toLowerCase();
-  return raw === "false" || raw === "0";
-}
-
-export function filterMemoryMcpEntries<T extends { name: string }>(
-  entries: T[],
-  env: Record<string, string | undefined> = process.env,
-): T[] {
-  if (!isMemoryInjectDisabled(env)) return entries;
-  return entries.filter((entry) => !MEMORY_MCP_NAMES.has(entry.name));
-}
-
 export function readJson(p: string): any {
   return JSON.parse(fs.readFileSync(p, "utf8"));
 }

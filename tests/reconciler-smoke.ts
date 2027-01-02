@@ -135,34 +135,57 @@ const manifest: R.Manifest = {
   check("peer dep is link", String(pkg.dependencies["@deepseek-ai/dsh-client-ui-sidebar-right"]).startsWith("link:"));
 }
 
-// Test 11: MOCT_MEMORY_INJECT gates static memory MCP overlays (M-1348)
+// Test 11: MOCT_MEMORY_INJECT gates static memory MCP overlays directly via !!js (M-1348)
 {
-  check("memory inject disabled for false", R.isMemoryInjectDisabled({ MOCT_MEMORY_INJECT: "false" }));
-  check("memory inject disabled for 0", R.isMemoryInjectDisabled({ MOCT_MEMORY_INJECT: "0" }));
-  check("memory inject disabled for FALSE", R.isMemoryInjectDisabled({ MOCT_MEMORY_INJECT: " FALSE " }));
-  check("memory inject enabled for true", !R.isMemoryInjectDisabled({ MOCT_MEMORY_INJECT: "true" }));
-  check("memory inject enabled for unset", !R.isMemoryInjectDisabled({}));
+  const jsTag = {
+    tag: "tag:yaml.org,2002:js",
+    identify: () => false,
+    resolve: (str: string) => ({ __js: str }),
+  };
+  const evalDisabled = (expr: unknown, env: Record<string, string | undefined>): boolean => {
+    if (expr === undefined) return false;
+    if (typeof expr === "boolean") return expr;
+    if (expr && typeof expr === "object" && "__js" in expr) {
+      const fn = new Function("process", `return Boolean(${(expr as { __js: string }).__js});`);
+      return fn({ env });
+    }
+    throw new Error(`unexpected disabled value: ${JSON.stringify(expr)}`);
+  };
 
+  const memoryNames = new Set(["mcp-moct", "mcp-powercontext"]);
   for (const overlay of ["overlays/features/mcp-local.yml", "overlays/features/mcp-tailnet.yml"]) {
-    const doc = yaml.parse(fs.readFileSync(overlay, "utf8")) as { mcp: Array<{ name: string; url: string }> };
-    const offEntries = R.filterMemoryMcpEntries(doc.mcp, { MOCT_MEMORY_INJECT: "false" });
-    check(`${overlay} drops memory MCP when false`, !offEntries.some(e => e.name === "mcp-moct" || e.name === "mcp-powercontext"));
-    check(`${overlay} keeps non-memory MCP when false`, offEntries.some(e => e.name === "mcp-plannotator") && offEntries.some(e => e.name === "mcp-searxng"));
-    const onEntries = R.filterMemoryMcpEntries(doc.mcp, { MOCT_MEMORY_INJECT: "true" });
-    check(`${overlay} keeps all MCP when true`, onEntries.length === doc.mcp.length);
-    const unsetEntries = R.filterMemoryMcpEntries(doc.mcp, {});
-    check(`${overlay} keeps all MCP when unset`, unsetEntries.length === doc.mcp.length);
+    const doc = yaml.parse(fs.readFileSync(overlay, "utf8"), { customTags: [jsTag] }) as {
+      mcp: Array<{ name: string; url: string; disabled?: unknown }>;
+    };
+    const seenMemory = doc.mcp.filter((e) => memoryNames.has(e.name));
+    check(`${overlay} declares memory MCP entries`, seenMemory.length === memoryNames.size);
+    for (const entry of doc.mcp) {
+      if (memoryNames.has(entry.name)) {
+        check(`${overlay} ${entry.name} has !!js disabled guard`, !!(entry.disabled && typeof entry.disabled === "object" && "__js" in entry.disabled));
+        check(`${overlay} ${entry.name} disabled for false`, evalDisabled(entry.disabled, { MOCT_MEMORY_INJECT: "false" }) === true);
+        check(`${overlay} ${entry.name} disabled for 0`, evalDisabled(entry.disabled, { MOCT_MEMORY_INJECT: "0" }) === true);
+        check(`${overlay} ${entry.name} disabled for FALSE`, evalDisabled(entry.disabled, { MOCT_MEMORY_INJECT: " FALSE " }) === true);
+        check(`${overlay} ${entry.name} enabled for true`, evalDisabled(entry.disabled, { MOCT_MEMORY_INJECT: "true" }) === false);
+        check(`${overlay} ${entry.name} enabled for unset`, evalDisabled(entry.disabled, {}) === false);
+      } else {
+        check(`${overlay} ${entry.name} stays enabled when false`, evalDisabled(entry.disabled, { MOCT_MEMORY_INJECT: "false" }) === false);
+      }
+    }
   }
 
   const patchRaw = fs.readFileSync("customizations/codemode-preset/cordis.patch.yml", "utf8");
-  const disabledLine = patchRaw.match(/id:\s*mcp-moct[\s\S]*?disabled:\s*!!js\s+(.+)/);
-  check("codemode-preset mcp-moct has disabled !!js guard", !!disabledLine);
-  if (disabledLine) {
-    const fn = new Function("process", `return Boolean(${disabledLine[1]});`);
-    check("codemode-preset mcp-moct disabled for false", fn({ env: { MOCT_MEMORY_INJECT: "false" } }) === true);
-    check("codemode-preset mcp-moct disabled for 0", fn({ env: { MOCT_MEMORY_INJECT: "0" } }) === true);
-    check("codemode-preset mcp-moct enabled for true", fn({ env: { MOCT_MEMORY_INJECT: "true" } }) === false);
-    check("codemode-preset mcp-moct enabled for unset", fn({ env: {} }) === false);
+  const patchDoc = yaml.parse(patchRaw, { customTags: [jsTag] }) as Array<{
+    insert?: Array<{ config?: { plugins?: Array<{ id: string; disabled?: unknown }> } }>;
+  }>;
+  const plugins = patchDoc?.[0]?.insert?.[0]?.config?.plugins ?? [];
+  const moctPlugin = plugins.find((p) => p.id === "mcp-moct");
+  check("codemode-preset mcp-moct has disabled !!js guard", !!(moctPlugin?.disabled && typeof moctPlugin.disabled === "object" && "__js" in moctPlugin.disabled));
+  if (moctPlugin) {
+    check("codemode-preset mcp-moct disabled for false", evalDisabled(moctPlugin.disabled, { MOCT_MEMORY_INJECT: "false" }) === true);
+    check("codemode-preset mcp-moct disabled for 0", evalDisabled(moctPlugin.disabled, { MOCT_MEMORY_INJECT: "0" }) === true);
+    check("codemode-preset mcp-moct disabled for FALSE", evalDisabled(moctPlugin.disabled, { MOCT_MEMORY_INJECT: " FALSE " }) === true);
+    check("codemode-preset mcp-moct enabled for true", evalDisabled(moctPlugin.disabled, { MOCT_MEMORY_INJECT: "true" }) === false);
+    check("codemode-preset mcp-moct enabled for unset", evalDisabled(moctPlugin.disabled, {}) === false);
   }
 }
 
